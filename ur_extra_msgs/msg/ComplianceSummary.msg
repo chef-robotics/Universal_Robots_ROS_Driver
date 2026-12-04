@@ -30,6 +30,9 @@ uint8 END_EARLY=2
 # The robot script still reported compliant well after the window ended
 # (e.g. a protective stop ended the script).
 uint8 END_NOT_REPORTED=3
+# The arm tracked the plan within the profile's early-exit limits, so the
+# robot script switched to servoj before the window ended.
+uint8 END_ON_PLAN=4
 uint8 end_reason
 
 # Peak TCP force magnitude from the window's begin until the summary [N].

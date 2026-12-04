@@ -23,6 +23,10 @@ struct ComplianceParameters
   // Scale on the spring force this cycle, in [0, 1]; see
   // ComplianceProfile::spring_fade_duration.
   double spring_weight = 1.0;
+  // Limits within which the script exits to servoj this cycle; see
+  // ComplianceProfile::early_exit_duration. Both 0: it may not.
+  double early_exit_max_joint_speed_error = 0.0;     // [rad/s]
+  double early_exit_max_joint_position_error = 0.0;  // [rad]
 };
 
 // The reverse interface sends each value as an int32 of value times this:
@@ -30,15 +34,18 @@ struct ComplianceParameters
 constexpr int32_t k_compliance_multiplier = 100;
 // The spring weight gets 1e-5 resolution instead.
 constexpr int32_t k_compliance_spring_weight_multiplier = 100000;
-// Stiffness, damping, max force, spring weight.
-constexpr int k_num_compliance_values = 6 + 6 + 1 + 1;
+// As do the early-exit limits (rad/s, rad), over +-21 thousand.
+constexpr int32_t k_compliance_early_exit_multiplier = 100000;
+// Stiffness, damping, max force, spring weight, early-exit limits.
+constexpr int k_num_compliance_values = 6 + 6 + 1 + 1 + 2;
 
 /*!
- * \brief Whether `value` survives the reverse interface's fixed-point encoding.
+ * \brief Whether `value` survives the reverse interface's fixed-point
+ * encoding with `multiplier`.
  */
-inline bool isComplianceValueRepresentable(double value)
+inline bool isComplianceValueRepresentable(double value, int32_t multiplier = k_compliance_multiplier)
 {
-  const double limit = static_cast<double>(std::numeric_limits<int32_t>::max()) / k_compliance_multiplier;
+  const double limit = static_cast<double>(std::numeric_limits<int32_t>::max()) / multiplier;
   return std::isfinite(value) && std::abs(value) <= limit;
 }
 

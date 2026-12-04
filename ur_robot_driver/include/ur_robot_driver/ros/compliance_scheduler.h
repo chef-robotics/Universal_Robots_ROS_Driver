@@ -23,6 +23,9 @@ enum class ComplianceScriptState : int32_t
 {
   SERVOJ = 0,
   COMPLIANT = 1,
+  // Exited to servoj within the profile's early-exit limits; reported
+  // until compliance ends.
+  EXITED_ON_PLAN = 2,
 };
 
 /*!
@@ -37,6 +40,17 @@ struct ComplianceScriptStatus
   std::array<double, 3> deflection = { { 0.0, 0.0, 0.0 } };
   // TCP force magnitude [N].
   double force = 0.0;
+};
+
+/*!
+ * \brief A profile's early exit (see ur_extra_msgs/ComplianceProfile); all 0
+ * when it has none.
+ */
+struct ComplianceEarlyExit
+{
+  double duration = 0.0;                  // [s]
+  double max_joint_speed_error = 0.0;     // [rad/s]
+  double max_joint_position_error = 0.0;  // [rad]
 };
 
 /*!
@@ -78,7 +92,9 @@ public:
    * weight of its fade, or none outside every window.
    *
    * Compliance ends at the end of the last window that follows without a
-   * gap; the spring fades over that window's `spring_fade_duration` before it.
+   * gap; the spring fades over that window's `spring_fade_duration` before
+   * it, and the early-exit limits are that window's over its
+   * `early_exit_duration` before it, else 0.
    */
   boost::optional<comm::ComplianceParameters> calculateActiveParameters(const ros::Time& time) const;
 
@@ -100,6 +116,7 @@ private:
     uint8_t profile;  // Index into the schedule it came from, for its summary.
     comm::ComplianceParameters parameters;
     double spring_fade_duration;  // [s]
+    ComplianceEarlyExit early_exit;
   };
 
   // Keep what ends by `cutoff`, cut what runs across it, drop the rest.
@@ -120,8 +137,8 @@ private:
  */
 enum class ComplianceSummarySeverity
 {
-  NONE,     ///< Normal outcome: compliance ended with the window, or the window was cancelled before it began.
-  WARNING,  ///< Compliance ended early or never ran.
+  NONE,     ///< Normal outcome: compliance ended with the window or on the plan, or was cancelled before it began.
+  WARNING,  ///< Compliance ended early for another reason or never ran.
 };
 
 ComplianceSummarySeverity classifyComplianceSummary(const ur_extra_msgs::ComplianceSummary& summary);
