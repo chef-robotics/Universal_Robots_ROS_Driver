@@ -13,9 +13,10 @@ using ur_extra_msgs::ComplianceSummary;
 
 namespace
 {
-void requireRepresentable(double value, const char* name, size_t profile_idx)
+void requireRepresentable(double value, const char* name, size_t profile_idx,
+                          int32_t multiplier = comm::k_compliance_multiplier)
 {
-  if (!comm::isComplianceValueRepresentable(value))
+  if (!comm::isComplianceValueRepresentable(value, multiplier))
   {
     std::ostringstream message;
     message << "profile " << profile_idx << " " << name << " " << value << " is not finite or out of range";
@@ -50,6 +51,34 @@ double springFadeDurationFromProfile(const ur_extra_msgs::ComplianceProfile& pro
   return profile.spring_fade_duration;
 }
 
+ComplianceEarlyExit earlyExitFromProfile(const ur_extra_msgs::ComplianceProfile& profile, size_t profile_idx)
+{
+  ComplianceEarlyExit early_exit;
+  early_exit.duration = profile.early_exit_duration;
+  early_exit.max_joint_speed_error = profile.early_exit_max_joint_speed_error;
+  early_exit.max_joint_position_error = profile.early_exit_max_joint_position_error;
+  requireRepresentable(early_exit.max_joint_speed_error, "early_exit_max_joint_speed_error", profile_idx,
+                       comm::k_compliance_early_exit_multiplier);
+  requireRepresentable(early_exit.max_joint_position_error, "early_exit_max_joint_position_error", profile_idx,
+                       comm::k_compliance_early_exit_multiplier);
+  const bool is_off = early_exit.duration == 0.0 && early_exit.max_joint_speed_error == 0.0 &&
+                      early_exit.max_joint_position_error == 0.0;
+  // Limits below the encoding's resolution would reach the script as 0.
+  const double min_limit = 1.0 / comm::k_compliance_early_exit_multiplier;
+  const bool is_on = std::isfinite(early_exit.duration) && early_exit.duration > 0.0 &&
+                     early_exit.max_joint_speed_error >= min_limit &&
+                     early_exit.max_joint_position_error >= min_limit;
+  if (!is_off && !is_on)
+  {
+    std::ostringstream message;
+    message << "profile " << profile_idx << " early exit (" << early_exit.duration << " s, "
+            << early_exit.max_joint_speed_error << " rad/s, " << early_exit.max_joint_position_error
+            << " rad) must be all 0 or all positive";
+    throw std::invalid_argument(message.str());
+  }
+  return early_exit;
+}
+
 const char* describeEndReason(uint8_t end_reason)
 {
   switch (end_reason)
@@ -62,6 +91,8 @@ const char* describeEndReason(uint8_t end_reason)
       return "robot script stopped being compliant before the window ended";
     case ComplianceSummary::END_NOT_REPORTED:
       return "robot script did not report the end";
+    case ComplianceSummary::END_ON_PLAN:
+      return "exited to servoj within the profile's early-exit limits";
     default:
       return "unknown end reason";
   }
@@ -87,10 +118,12 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
   // Validate everything before changing anything.
   std::vector<comm::ComplianceParameters> profiles;
   std::vector<double> spring_fade_durations;
+  std::vector<ComplianceEarlyExit> early_exits;
   for (size_t i = 0; i < schedule.profiles.size(); ++i)
   {
     profiles.push_back(parametersFromProfile(schedule.profiles[i], i));
     spring_fade_durations.push_back(springFadeDurationFromProfile(schedule.profiles[i], i));
+    early_exits.push_back(earlyExitFromProfile(schedule.profiles[i], i));
   }
   // Stamp 0 means on receipt, as for trajectory goals.
   const ros::Time stamp = schedule.stamp.isZero() ? time : schedule.stamp;
@@ -114,7 +147,7 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
       throw std::invalid_argument(where.str() + ": overlaps or precedes the previous window");
     }
     windows.push_back(Window{ stamp + window.begin, stamp + window.end, window.profile, profiles.at(window.profile),
-                              spring_fade_durations.at(window.profile) });
+                              spring_fade_durations.at(window.profile), early_exits.at(window.profile) });
   }
 
   cutWindows(stamp, time);
@@ -148,10 +181,17 @@ boost::optional<comm::ComplianceParameters> ComplianceScheduler::calculateActive
       ++last_idx;
     }
     comm::ComplianceParameters parameters = windows_[i].parameters;
+    const double dt_until_end = (windows_[last_idx].end - time).toSec();
     const double spring_fade_duration = windows_[last_idx].spring_fade_duration;
     if (spring_fade_duration > 0.0)
     {
-      parameters.spring_weight = std::min(1.0, (windows_[last_idx].end - time).toSec() / spring_fade_duration);
+      parameters.spring_weight = std::min(1.0, dt_until_end / spring_fade_duration);
+    }
+    const ComplianceEarlyExit& early_exit = windows_[last_idx].early_exit;
+    if (dt_until_end <= early_exit.duration)
+    {
+      parameters.early_exit_max_joint_speed_error = early_exit.max_joint_speed_error;
+      parameters.early_exit_max_joint_position_error = early_exit.max_joint_position_error;
     }
     return parameters;
   }
@@ -202,9 +242,16 @@ void ComplianceScheduler::updateSummaries(const ros::Time& time, const Complianc
   }
   if (summary.was_compliant)
   {
-    // The script ends compliance only when the window ends.
-    summary.end_reason =
-        time >= summary.window_end ? ComplianceSummary::END_WINDOW : ComplianceSummary::END_EARLY;
+    // The script ends compliance before the window does only by an early
+    // exit.
+    if (status.state == static_cast<int32_t>(ComplianceScriptState::EXITED_ON_PLAN))
+    {
+      summary.end_reason = ComplianceSummary::END_ON_PLAN;
+    }
+    else
+    {
+      summary.end_reason = time >= summary.window_end ? ComplianceSummary::END_WINDOW : ComplianceSummary::END_EARLY;
+    }
     closeFrontSummary(time);
     return;
   }
@@ -287,7 +334,7 @@ ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& sum
                ComplianceSummarySeverity::NONE :
                ComplianceSummarySeverity::WARNING;
   }
-  if (summary.end_reason == ComplianceSummary::END_WINDOW)
+  if (summary.end_reason == ComplianceSummary::END_WINDOW || summary.end_reason == ComplianceSummary::END_ON_PLAN)
   {
     return ComplianceSummarySeverity::NONE;
   }
