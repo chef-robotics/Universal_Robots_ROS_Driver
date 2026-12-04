@@ -100,20 +100,20 @@ thread_move = 0
 global keepalive = -2
 textmsg("ExternalControl: External control active")
 # Each packet is keepalive, 6 joint values, 6 planned joint velocities,
-# 6 planned joint accelerations, control mode and 14 compliance values (the
+# 6 planned joint accelerations, control mode and 16 compliance values (the
 # planned motion and compliance unused by this script, which has no
 # compliant mode).
 # The controller reads at most 30 integers per call, so each packet is
 # read in two parts: motion and control mode, then compliance.
 params_mult = socket_read_binary_integer(1+6+6+6+1, "reverse_socket")
-compliance_mult = socket_read_binary_integer(14, "reverse_socket")
+compliance_mult = socket_read_binary_integer(16, "reverse_socket")
 keepalive = params_mult[1]
 while keepalive > 0 and control_mode > MODE_STOPPED:
   enter_critical
   socket_send_line(1, "reverse_socket")
   params_mult = socket_read_binary_integer(1+6+6+6+1, "reverse_socket", 0.02) # steptime could work as well, but does not work in simulation
   if params_mult[0] > 0:
-    compliance_mult = socket_read_binary_integer(14, "reverse_socket", 0.02)
+    compliance_mult = socket_read_binary_integer(16, "reverse_socket", 0.02)
   end
   if params_mult[0] > 0 and compliance_mult[0] > 0:
     keepalive = params_mult[1]

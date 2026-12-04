@@ -174,6 +174,10 @@ public:
       }
       b_pos += appendComplianceValue(b_pos, compliance->max_force);
       b_pos += appendComplianceValue(b_pos, compliance->spring_weight, k_compliance_spring_weight_multiplier);
+      b_pos += appendComplianceValue(b_pos, compliance->early_exit_max_joint_speed_error,
+                                     k_compliance_early_exit_multiplier);
+      b_pos += appendComplianceValue(b_pos, compliance->early_exit_max_joint_position_error,
+                                     k_compliance_early_exit_multiplier);
     }
   }
 

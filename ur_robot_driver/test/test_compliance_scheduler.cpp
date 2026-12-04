@@ -443,6 +443,94 @@ TEST(ComplianceScheduler, springFadesOnlyBeforeComplianceEnds)
   EXPECT_NEAR(scheduler.calculateActiveParameters(at(1.55))->spring_weight, 0.25, 1e-9);
 }
 
+TEST(ComplianceScheduler, sendsEarlyExitLimitsOverLastExitDuration)
+{
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.profiles[0].early_exit_duration = 0.2;
+  schedule.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  schedule.profiles[0].early_exit_max_joint_position_error = 0.1;
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(schedule, at(0.0));
+  const boost::optional<ur_driver::comm::ComplianceParameters> before = scheduler.calculateActiveParameters(at(1.25));
+  EXPECT_EQ(before->early_exit_max_joint_speed_error, 0.0);
+  EXPECT_EQ(before->early_exit_max_joint_position_error, 0.0);
+  const boost::optional<ur_driver::comm::ComplianceParameters> during = scheduler.calculateActiveParameters(at(1.35));
+  EXPECT_EQ(during->early_exit_max_joint_speed_error, 0.5);
+  EXPECT_EQ(during->early_exit_max_joint_position_error, 0.1);
+  // Unlike the spring, nothing fades.
+  EXPECT_EQ(during->spring_weight, 1.0);
+}
+
+TEST(ComplianceScheduler, sendsNoEarlyExitLimitsWithoutEarlyExit)
+{
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(makeSchedule(), at(0.0));
+  const boost::optional<ur_driver::comm::ComplianceParameters> parameters =
+      scheduler.calculateActiveParameters(at(1.499));
+  EXPECT_EQ(parameters->early_exit_max_joint_speed_error, 0.0);
+  EXPECT_EQ(parameters->early_exit_max_joint_position_error, 0.0);
+}
+
+TEST(ComplianceScheduler, earlyExitIsOfTheLastBackToBackWindow)
+{
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.profiles[0].early_exit_duration = 0.1;
+  schedule.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  schedule.profiles[0].early_exit_max_joint_position_error = 0.1;
+  schedule.profiles.push_back(makeProfile(3000.0));
+  schedule.windows.push_back(makeWindow(1.5, 1.6, 1));
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(schedule, at(0.0));
+  // The last window has no early exit, so neither does the seam.
+  EXPECT_EQ(scheduler.calculateActiveParameters(at(1.45))->early_exit_max_joint_speed_error, 0.0);
+  EXPECT_EQ(scheduler.calculateActiveParameters(at(1.55))->early_exit_max_joint_speed_error, 0.0);
+}
+
+TEST(ComplianceScheduler, rejectsPartialEarlyExit)
+{
+  ComplianceSchedule no_duration = makeSchedule();
+  no_duration.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  no_duration.profiles[0].early_exit_max_joint_position_error = 0.1;
+  expectRejected(no_duration);
+
+  ComplianceSchedule no_position_limit = makeSchedule();
+  no_position_limit.profiles[0].early_exit_duration = 0.2;
+  no_position_limit.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  expectRejected(no_position_limit);
+
+  // Below the packet's resolution, so it would be sent as 0.
+  ComplianceSchedule tiny_speed_limit = makeSchedule();
+  tiny_speed_limit.profiles[0].early_exit_duration = 0.2;
+  tiny_speed_limit.profiles[0].early_exit_max_joint_speed_error = 1e-7;
+  tiny_speed_limit.profiles[0].early_exit_max_joint_position_error = 0.1;
+  expectRejected(tiny_speed_limit);
+
+  ComplianceSchedule negative_duration = makeSchedule();
+  negative_duration.profiles[0].early_exit_duration = -0.2;
+  negative_duration.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  negative_duration.profiles[0].early_exit_max_joint_position_error = 0.1;
+  expectRejected(negative_duration);
+}
+
+TEST(ComplianceScheduler, summarizesEarlyExitOnPlan)
+{
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(makeSchedule(), at(0.0));
+  scheduler.updateSummaries(at(1.1), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.3), makeStatus(ComplianceScriptState::EXITED_ON_PLAN));
+  const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
+  ASSERT_EQ(summaries.size(), 1u);
+  EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_ON_PLAN);
+  EXPECT_EQ(summaries[0].compliance_end, at(1.1));
+  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::NONE);
+  EXPECT_NE(ur_driver::describeComplianceSummary(summaries[0]).find("early-exit limits"), std::string::npos);
+  // The window still runs to its end, and later reports change nothing.
+  EXPECT_TRUE(isActive(scheduler, at(1.4)));
+  scheduler.updateSummaries(at(1.4), makeStatus(ComplianceScriptState::EXITED_ON_PLAN));
+  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::SERVOJ));
+  EXPECT_TRUE(scheduler.popClosedSummaries().empty());
+}
+
 TEST(ComplianceScheduler, peakForceCountsBeforeCompliance)
 {
   ComplianceScheduler scheduler;
@@ -463,13 +551,15 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
 {
   using ur_driver::comm::ReverseInterface;
   const size_t packet_size = ReverseInterface::k_command_packet_size;
-  ASSERT_EQ(packet_size, 34 * sizeof(int32_t));
+  ASSERT_EQ(packet_size, 36 * sizeof(int32_t));
   ur_driver::comm::ComplianceParameters compliance;
   compliance.stiffness = { { 20000.0, 20000.0, 12000.0, 600.0, 600.0, 600.0 } };
   compliance.damping = { { 630.0, 630.0, 490.0, 11.0, 11.0, 11.0 } };
   // Rounded, not truncated: -2.6 -> -3.
   compliance.max_force = -0.026;
   compliance.spring_weight = 0.123456;
+  compliance.early_exit_max_joint_speed_error = 0.5;
+  compliance.early_exit_max_joint_position_error = 0.1;
   const ur_driver::vector6d_t positions = { { 0.1, -0.2, 0.3, -0.4, 0.5, -0.6 } };
   ur_driver::comm::PlannedMotion planned_motion;
   planned_motion.velocities = { { 1.5, -0.25, 0.0, 0.0, 0.0, -3.0 } };
@@ -492,6 +582,8 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
   EXPECT_EQ(extractPacketInt(buffer.data(), 31), 1100);
   EXPECT_EQ(extractPacketInt(buffer.data(), 32), -3);
   EXPECT_EQ(extractPacketInt(buffer.data(), 33), 12346);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 34), 50000);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 35), 10000);
 
   ReverseInterface::packCommand(buffer.data(), &positions, nullptr, ur_driver::comm::ControlMode::MODE_SERVOJ,
                                 nullptr);
@@ -501,7 +593,7 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
   {
     EXPECT_EQ(extractPacketInt(buffer.data(), i), 0) << i;
   }
-  for (size_t i = 20; i < 34; ++i)
+  for (size_t i = 20; i < 36; ++i)
   {
     EXPECT_EQ(extractPacketInt(buffer.data(), i), 0) << i;
   }
