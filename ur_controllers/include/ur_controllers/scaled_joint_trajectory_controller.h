@@ -33,7 +33,7 @@
 
 #include "ur_controllers/compliance_state_interface.h"
 #include "ur_controllers/hardware_interface_adapter.h"
-#include "ur_controllers/planned_velocity_interface.h"
+#include "ur_controllers/planned_motion_interface.h"
 #include <joint_trajectory_controller/joint_trajectory_controller.h>
 
 namespace ur_controllers
@@ -47,11 +47,11 @@ public:
   virtual ~ScaledJointTrajectoryController() = default;
 
   /*!
-   * \brief Initialize as the base controller, then find the optional planned velocity handles and read the
+   * \brief Initialize as the base controller, then find the optional planned motion handles and read the
    * optional compliance path tolerances.
    *
-   * With a planned velocity handle for every joint, each cycle writes the sampled trajectory velocity, scaled by the
-   * speed scaling like the trajectory time, to them.
+   * With a planned motion handle for every joint, each cycle writes the sampled trajectory velocity and acceleration,
+   * converted to wall time like the trajectory time, to them.
    *
    * While the robot script is compliant, and for `compliance_constraints/grace` seconds after, each joint's
    * path tolerance widens to `compliance_constraints/<joint>/trajectory`. Without a `compliance_state`
@@ -64,7 +64,7 @@ public:
     {
       return false;
     }
-    initPlannedVelocities(robot_hw);
+    initPlannedMotions(robot_hw);
     ComplianceStateInterface* compliance_state_interface = robot_hw->get<ComplianceStateInterface>();
     if (compliance_state_interface == nullptr || !controller_nh.hasParam("compliance_constraints"))
     {
@@ -136,10 +136,13 @@ public:
       this->desired_state_.velocity[i] = this->desired_joint_state_.velocity[0];
       this->desired_state_.acceleration[i] = this->desired_joint_state_.acceleration[0];
       ;
-      if (has_planned_velocities_)
+      if (has_planned_motions_)
       {
-        // The trajectory advances at the scaling factor times wall time, and so does the position command.
-        planned_velocities_[i].setVelocity(this->scaling_factor_ * this->desired_state_.velocity[i]);
+        // The trajectory advances at the scaling factor s times wall time, and so does the position command:
+        // dq/dt = s v and, with s steady over a cycle, d2q/dt2 = s^2 a.
+        const double scaling_factor = this->scaling_factor_;
+        planned_motions_[i].setMotion(scaling_factor * this->desired_state_.velocity[i],
+                                      scaling_factor * scaling_factor * this->desired_state_.acceleration[i]);
       }
 
       this->state_joint_error_.position[0] =
@@ -264,30 +267,30 @@ protected:
 
 private:
   /*!
-   * \brief Find a planned velocity handle for every joint, or none.
+   * \brief Find a planned motion handle for every joint, or none.
    */
-  void initPlannedVelocities(hardware_interface::RobotHW* robot_hw)
+  void initPlannedMotions(hardware_interface::RobotHW* robot_hw)
   {
-    PlannedVelocityInterface* planned_velocity_interface = robot_hw->get<PlannedVelocityInterface>();
-    if (planned_velocity_interface == nullptr)
+    PlannedMotionInterface* planned_motion_interface = robot_hw->get<PlannedMotionInterface>();
+    if (planned_motion_interface == nullptr)
     {
       return;
     }
-    std::vector<PlannedVelocityHandle> planned_velocities;
+    std::vector<PlannedMotionHandle> planned_motions;
     try
     {
       for (const std::string& joint_name : this->joint_names_)
       {
-        planned_velocities.push_back(planned_velocity_interface->getHandle(joint_name));
+        planned_motions.push_back(planned_motion_interface->getHandle(joint_name));
       }
     }
     catch (const hardware_interface::HardwareInterfaceException& e)
     {
-      ROS_WARN_STREAM_NAMED(this->name_, "No planned velocities sent: " << e.what());
+      ROS_WARN_STREAM_NAMED(this->name_, "No planned motion sent: " << e.what());
       return;
     }
-    planned_velocities_ = planned_velocities;
-    has_planned_velocities_ = true;
+    planned_motions_ = planned_motions;
+    has_planned_motions_ = true;
   }
 
   /*!
@@ -309,8 +312,8 @@ private:
     return !t_last_compliant_.isZero() && (time - t_last_compliant_).toSec() < dt_compliance_grace_;
   }
 
-  std::vector<PlannedVelocityHandle> planned_velocities_;  // In `joint_names_` order.
-  bool has_planned_velocities_ = false;
+  std::vector<PlannedMotionHandle> planned_motions_;  // In `joint_names_` order.
+  bool has_planned_motions_ = false;
   ComplianceStateHandle compliance_state_;
   bool has_compliance_state_ = false;
   double dt_compliance_grace_ = 0.0;  // [s]
