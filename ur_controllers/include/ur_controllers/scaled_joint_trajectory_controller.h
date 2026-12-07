@@ -33,6 +33,7 @@
 
 #include "ur_controllers/compliance_state_interface.h"
 #include "ur_controllers/hardware_interface_adapter.h"
+#include "ur_controllers/planned_velocity_interface.h"
 #include <joint_trajectory_controller/joint_trajectory_controller.h>
 
 namespace ur_controllers
@@ -46,7 +47,11 @@ public:
   virtual ~ScaledJointTrajectoryController() = default;
 
   /*!
-   * \brief Initialize as the base controller, then read the optional compliance path tolerances.
+   * \brief Initialize as the base controller, then find the optional planned velocity handles and read the
+   * optional compliance path tolerances.
+   *
+   * With a planned velocity handle for every joint, each cycle writes the sampled trajectory velocity, scaled by the
+   * speed scaling like the trajectory time, to them.
    *
    * While the robot script is compliant, and for `compliance_constraints/grace` seconds after, each joint's
    * path tolerance widens to `compliance_constraints/<joint>/trajectory`. Without a `compliance_state`
@@ -59,6 +64,7 @@ public:
     {
       return false;
     }
+    initPlannedVelocities(robot_hw);
     ComplianceStateInterface* compliance_state_interface = robot_hw->get<ComplianceStateInterface>();
     if (compliance_state_interface == nullptr || !controller_nh.hasParam("compliance_constraints"))
     {
@@ -130,6 +136,11 @@ public:
       this->desired_state_.velocity[i] = this->desired_joint_state_.velocity[0];
       this->desired_state_.acceleration[i] = this->desired_joint_state_.acceleration[0];
       ;
+      if (has_planned_velocities_)
+      {
+        // The trajectory advances at the scaling factor times wall time, and so does the position command.
+        planned_velocities_[i].setVelocity(this->scaling_factor_ * this->desired_state_.velocity[i]);
+      }
 
       this->state_joint_error_.position[0] =
           angles::shortest_angular_distance(this->current_state_.position[i], this->desired_joint_state_.position[0]);
@@ -253,6 +264,33 @@ protected:
 
 private:
   /*!
+   * \brief Find a planned velocity handle for every joint, or none.
+   */
+  void initPlannedVelocities(hardware_interface::RobotHW* robot_hw)
+  {
+    PlannedVelocityInterface* planned_velocity_interface = robot_hw->get<PlannedVelocityInterface>();
+    if (planned_velocity_interface == nullptr)
+    {
+      return;
+    }
+    std::vector<PlannedVelocityHandle> planned_velocities;
+    try
+    {
+      for (const std::string& joint_name : this->joint_names_)
+      {
+        planned_velocities.push_back(planned_velocity_interface->getHandle(joint_name));
+      }
+    }
+    catch (const hardware_interface::HardwareInterfaceException& e)
+    {
+      ROS_WARN_STREAM_NAMED(this->name_, "No planned velocities sent: " << e.what());
+      return;
+    }
+    planned_velocities_ = planned_velocities;
+    has_planned_velocities_ = true;
+  }
+
+  /*!
    * \brief Whether the script is compliant now or was within the grace (its exit blend back onto the plan).
    *
    * Records `time` as the last compliant time when it is compliant.
@@ -271,6 +309,8 @@ private:
     return !t_last_compliant_.isZero() && (time - t_last_compliant_).toSec() < dt_compliance_grace_;
   }
 
+  std::vector<PlannedVelocityHandle> planned_velocities_;  // In `joint_names_` order.
+  bool has_planned_velocities_ = false;
   ComplianceStateHandle compliance_state_;
   bool has_compliance_state_ = false;
   double dt_compliance_grace_ = 0.0;  // [s]

@@ -54,6 +54,7 @@
 #include <ur_extra_msgs/ComplianceSummary.h>
 
 #include <ur_controllers/compliance_state_interface.h>
+#include <ur_controllers/planned_velocity_interface.h>
 #include <ur_controllers/speed_scaling_interface.h>
 #include <ur_controllers/scaled_joint_command_interface.h>
 
@@ -246,12 +247,17 @@ protected:
   hardware_interface::PositionJointInterface pj_interface_;
   ur_controllers::SpeedScalingInterface speedsc_interface_;
   ur_controllers::ComplianceStateInterface compliance_state_interface_;
+  ur_controllers::PlannedVelocityInterface planned_velocity_interface_;
   hardware_interface::VelocityJointInterface vj_interface_;
   ur_controllers::ScaledVelocityJointInterface svj_interface_;
   hardware_interface::ForceTorqueSensorInterface fts_interface_;
 
   vector6d_t joint_position_command_;
   vector6d_t joint_velocity_command_;
+  // Velocity of `joint_position_command_`, sent with it when a controller
+  // wrote every joint's this cycle; see ur_controllers::PlannedVelocityHandle.
+  vector6d_t joint_planned_velocities_;
+  std::array<bool, 6> is_joint_planned_velocity_written_;
   vector6d_t joint_positions_;
   vector6d_t joint_velocities_;
   vector6d_t target_joint_efforts_;
