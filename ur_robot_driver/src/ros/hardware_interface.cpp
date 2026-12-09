@@ -50,6 +50,8 @@ static const std::bitset<11> in_error_bitset_(1 << toUnderlying(UrRtdeSafetyStat
 HardwareInterface::HardwareInterface()
   : joint_position_command_({ 0, 0, 0, 0, 0, 0 })
   , joint_velocity_command_({ 0, 0, 0, 0, 0, 0 })
+  , planned_motion_({ { 0, 0, 0, 0, 0, 0 }, { 0, 0, 0, 0, 0, 0 } })
+  , is_joint_planned_motion_written_({ false, false, false, false, false, false })
   , joint_positions_{ { 0, 0, 0, 0, 0, 0 } }
   , joint_velocities_{ { 0, 0, 0, 0, 0, 0 } }
   , joint_efforts_{ { 0, 0, 0, 0, 0, 0 } }
@@ -310,6 +312,9 @@ bool HardwareInterface::init(ros::NodeHandle& root_nh, ros::NodeHandle& robot_hw
         js_interface_.getHandle(joint_names_[i]), &joint_position_command_[i], &speed_scaling_combined_));
     svj_interface_.registerHandle(ur_controllers::ScaledJointHandle(
         js_interface_.getHandle(joint_names_[i]), &joint_velocity_command_[i], &speed_scaling_combined_));
+    planned_motion_interface_.registerHandle(
+        ur_controllers::PlannedMotionHandle(joint_names_[i], &planned_motion_.velocities[i],
+                                            &planned_motion_.accelerations[i], &is_joint_planned_motion_written_[i]));
   }
 
   speedsc_interface_.registerHandle(
@@ -328,6 +333,7 @@ bool HardwareInterface::init(ros::NodeHandle& root_nh, ros::NodeHandle& robot_hw
   registerInterface(&vj_interface_);
   registerInterface(&svj_interface_);
   registerInterface(&speedsc_interface_);
+  registerInterface(&planned_motion_interface_);
   registerInterface(&fts_interface_);
   registerInterface(&robot_status_interface_);
 
@@ -590,11 +596,15 @@ void HardwareInterface::write(const ros::Time& time, const ros::Duration& period
   {
     if (position_controller_running_)
     {
-      ur_driver_->writeJointCommand(joint_position_command_, comm::ControlMode::MODE_SERVOJ);
+      const bool has_planned_motion =
+          std::all_of(is_joint_planned_motion_written_.begin(), is_joint_planned_motion_written_.end(),
+                      [](bool is_written) { return is_written; });
+      ur_driver_->writeJointCommand(joint_position_command_, has_planned_motion ? &planned_motion_ : nullptr,
+                                    comm::ControlMode::MODE_SERVOJ);
     }
     else if (velocity_controller_running_)
     {
-      ur_driver_->writeJointCommand(joint_velocity_command_, comm::ControlMode::MODE_SPEEDJ);
+      ur_driver_->writeJointCommand(joint_velocity_command_, nullptr, comm::ControlMode::MODE_SPEEDJ);
     }
     else
     {
@@ -602,6 +612,7 @@ void HardwareInterface::write(const ros::Time& time, const ros::Duration& period
     }
     packet_read_ = false;
   }
+  is_joint_planned_motion_written_.fill(false);
 }
 
 bool HardwareInterface::prepareSwitch(const std::list<hardware_interface::ControllerInfo>& start_list,

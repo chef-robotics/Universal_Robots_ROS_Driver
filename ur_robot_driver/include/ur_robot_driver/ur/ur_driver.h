@@ -122,11 +122,14 @@ public:
    * the robot.
    *
    * \param values Desired joint positions
+   * \param planned_motion Velocities and accelerations of the desired joint
+   * positions (servo modes), or null.
    * \param control_mode Control mode this command is assigned to.
    *
    * \returns True on successful write.
    */
-  bool writeJointCommand(const vector6d_t& values, const comm::ControlMode control_mode);
+  bool writeJointCommand(const vector6d_t& values, const comm::PlannedMotion* planned_motion,
+                         const comm::ControlMode control_mode);
 
   /*!
    * \brief Write a keepalive signal only.

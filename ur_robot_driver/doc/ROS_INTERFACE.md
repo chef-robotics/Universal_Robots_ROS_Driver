@@ -800,7 +800,7 @@ The robot's IP address.
 
 ##### script_file (Required)
 
-Path to the urscript code that will be sent to the robot.
+Path to the urscript code that will be sent to the robot. Each command packet it reads is 20 big-endian int32s: keepalive, 6 joint values, 6 planned joint velocities, 6 planned joint accelerations (each x1000000), and the control mode. In a servo mode the planned motion is the velocity and acceleration of the joint values in wall time, written by a controller with planned motion handles (`ur_controllers/ScaledJointTrajectoryController`: its sampled trajectory velocity times the speed scaling, and acceleration times its square); it is zeros under any other controller.
 
 ##### script_sender_port (Required)
 

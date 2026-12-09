@@ -28,6 +28,7 @@
 #ifndef UR_RTDE_DRIVER_REVERSE_INTERFACE_H_INCLUDED
 #define UR_RTDE_DRIVER_REVERSE_INTERFACE_H_INCLUDED
 
+#include "ur_robot_driver/comm/planned_motion.h"
 #include "ur_robot_driver/comm/server.h"
 #include "ur_robot_driver/types.h"
 #include <cstring>
@@ -85,14 +86,20 @@ public:
    * \brief Writes needed information to the robot to be read by the URCaps program.
    *
    * \param positions A vector of joint targets for the robot
+   * \param planned_motion Velocities and accelerations of the joint
+   * targets in a servo mode; zeros are sent when null.
    * \param control_mode Control mode assigned to this command. See documentation of ::ControlMode
    * for details on possible values.
    *
    * \returns True, if the write was performed successfully, false otherwise.
    */
-  bool write(const vector6d_t* positions, const ControlMode control_mode = ControlMode::MODE_IDLE)
+  bool write(const vector6d_t* positions, const PlannedMotion* planned_motion,
+             const ControlMode control_mode = ControlMode::MODE_IDLE)
   {
-    uint8_t buffer[sizeof(int32_t) * 8];
+    // Keepalive, 6 joint values, 6 planned joint velocities, 6 planned
+    // joint accelerations, control mode, each a big-endian int32. The robot
+    // script reads exactly this many integers.
+    uint8_t buffer[sizeof(int32_t) * (1 + 6 + 6 + 6 + 1)];
     uint8_t* b_pos = buffer;
 
     // The first element is always the keepalive signal.
@@ -111,6 +118,25 @@ public:
     else
     {
       b_pos += 6 * sizeof(int32_t);
+    }
+
+    if (planned_motion != nullptr)
+    {
+      for (const double velocity : planned_motion->velocities)
+      {
+        int32_t val = htobe32(static_cast<int32_t>(velocity * MULT_JOINTSTATE));
+        b_pos += append(b_pos, val);
+      }
+      for (const double acceleration : planned_motion->accelerations)
+      {
+        int32_t val = htobe32(static_cast<int32_t>(acceleration * MULT_JOINTSTATE));
+        b_pos += append(b_pos, val);
+      }
+    }
+    else
+    {
+      std::memset(b_pos, 0, 12 * sizeof(int32_t));
+      b_pos += 12 * sizeof(int32_t);
     }
 
     val = htobe32(toUnderlying(control_mode));

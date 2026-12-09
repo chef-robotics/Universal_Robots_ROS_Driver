@@ -32,6 +32,7 @@
 #include <hardware_interface/joint_command_interface.h>
 #include <hardware_interface/joint_state_interface.h>
 #include <algorithm>
+#include <array>
 #include <std_msgs/Bool.h>
 #include <std_msgs/Float64.h>
 #include <std_msgs/String.h>
@@ -49,6 +50,7 @@
 #include <ur_extra_msgs/ProtectiveStopRatios.h>
 #include <ur_extra_msgs/JointStateExtended.h>
 
+#include <ur_controllers/planned_motion_interface.h>
 #include <ur_controllers/speed_scaling_interface.h>
 #include <ur_controllers/scaled_joint_command_interface.h>
 
@@ -236,12 +238,18 @@ protected:
   ur_controllers::ScaledPositionJointInterface spj_interface_;
   hardware_interface::PositionJointInterface pj_interface_;
   ur_controllers::SpeedScalingInterface speedsc_interface_;
+  ur_controllers::PlannedMotionInterface planned_motion_interface_;
   hardware_interface::VelocityJointInterface vj_interface_;
   ur_controllers::ScaledVelocityJointInterface svj_interface_;
   hardware_interface::ForceTorqueSensorInterface fts_interface_;
 
   vector6d_t joint_position_command_;
   vector6d_t joint_velocity_command_;
+  // Velocity and acceleration of `joint_position_command_`, sent with it
+  // when a controller wrote every joint's this cycle; see
+  // ur_controllers::PlannedMotionHandle.
+  comm::PlannedMotion planned_motion_;
+  std::array<bool, 6> is_joint_planned_motion_written_;
   vector6d_t joint_positions_;
   vector6d_t joint_velocities_;
   vector6d_t target_joint_efforts_;
