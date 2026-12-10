@@ -29,6 +29,7 @@
 #define UR_RTDE_DRIVER_REVERSE_INTERFACE_H_INCLUDED
 
 #include "ur_robot_driver/comm/compliance_parameters.h"
+#include "ur_robot_driver/comm/planned_motion.h"
 #include "ur_robot_driver/comm/server.h"
 #include "ur_robot_driver/types.h"
 #include <cstring>
@@ -87,6 +88,8 @@ public:
    * \brief Writes needed information to the robot to be read by the URCaps program.
    *
    * \param positions A vector of joint targets for the robot
+   * \param planned_motion Velocities and accelerations of the joint
+   * targets in a servo mode; zeros are sent when null.
    * \param control_mode Control mode assigned to this command. See documentation of ::ControlMode
    * for details on possible values.
    * \param compliance Values of the active compliance profile, sent with
@@ -95,26 +98,27 @@ public:
    *
    * \returns True, if the write was performed successfully, false otherwise.
    */
-  bool write(const vector6d_t* positions, const ControlMode control_mode = ControlMode::MODE_IDLE,
-             const ComplianceParameters* compliance = nullptr)
+  bool write(const vector6d_t* positions, const PlannedMotion* planned_motion,
+             const ControlMode control_mode = ControlMode::MODE_IDLE, const ComplianceParameters* compliance = nullptr)
   {
     uint8_t buffer[k_command_packet_size];
-    packCommand(buffer, positions, control_mode, compliance);
+    packCommand(buffer, positions, planned_motion, control_mode, compliance);
     size_t written;
     return server_.write(buffer, sizeof(buffer), written);
   }
 
-  // Keepalive, 6 joint values, control mode, compliance values, each a
-  // big-endian int32. The robot script reads exactly this many integers.
-  static constexpr size_t k_command_packet_size = sizeof(int32_t) * (1 + 6 + 1 + k_num_compliance_values);
+  // Keepalive, 6 joint values, 6 planned joint velocities, 6 planned joint
+  // accelerations, control mode, compliance values, each a big-endian
+  // int32. The robot script reads exactly this many integers.
+  static constexpr size_t k_command_packet_size = sizeof(int32_t) * (1 + 6 + 6 + 6 + 1 + k_num_compliance_values);
 
   /*!
    * \brief Serializes one command packet into `buffer`
    * (k_command_packet_size bytes); see write() for the arguments.
-   * Null positions or compliance are sent as zeros.
+   * Null positions, planned motion or compliance are sent as zeros.
    */
-  static void packCommand(uint8_t* buffer, const vector6d_t* positions, const ControlMode control_mode,
-                          const ComplianceParameters* compliance)
+  static void packCommand(uint8_t* buffer, const vector6d_t* positions, const PlannedMotion* planned_motion,
+                          const ControlMode control_mode, const ComplianceParameters* compliance)
   {
     std::memset(buffer, 0, k_command_packet_size);
     uint8_t* b_pos = buffer;
@@ -135,6 +139,24 @@ public:
     else
     {
       b_pos += 6 * sizeof(int32_t);
+    }
+
+    if (planned_motion != nullptr)
+    {
+      for (const double velocity : planned_motion->velocities)
+      {
+        int32_t val = htobe32(static_cast<int32_t>(velocity * MULT_JOINTSTATE));
+        b_pos += append(b_pos, val);
+      }
+      for (const double acceleration : planned_motion->accelerations)
+      {
+        int32_t val = htobe32(static_cast<int32_t>(acceleration * MULT_JOINTSTATE));
+        b_pos += append(b_pos, val);
+      }
+    }
+    else
+    {
+      b_pos += 12 * sizeof(int32_t);
     }
 
     val = htobe32(toUnderlying(control_mode));

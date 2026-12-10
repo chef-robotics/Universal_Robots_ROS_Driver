@@ -27,7 +27,11 @@
 #ifndef UR_CONTROLLERS_SCALED_TRAJECTORY_CONTROLLER_H_INCLUDED
 #define UR_CONTROLLERS_SCALED_TRAJECTORY_CONTROLLER_H_INCLUDED
 
+#include <string>
+#include <vector>
+
 #include "ur_controllers/hardware_interface_adapter.h"
+#include "ur_controllers/planned_motion_interface.h"
 #include <joint_trajectory_controller/joint_trajectory_controller.h>
 
 namespace ur_controllers
@@ -39,6 +43,23 @@ class ScaledJointTrajectoryController
 public:
   ScaledJointTrajectoryController() = default;
   virtual ~ScaledJointTrajectoryController() = default;
+
+  /*!
+   * \brief Initialize as the base controller, then find the optional planned motion handles.
+   *
+   * With a planned motion handle for every joint, each cycle writes the sampled trajectory velocity and acceleration,
+   * converted to wall time like the trajectory time, to them.
+   */
+  bool initRequest(hardware_interface::RobotHW* robot_hw, ros::NodeHandle& root_nh, ros::NodeHandle& controller_nh,
+                   controller_interface::ControllerBase::ClaimedResources& claimed_resources) override
+  {
+    if (!Base::initRequest(robot_hw, root_nh, controller_nh, claimed_resources))
+    {
+      return false;
+    }
+    initPlannedMotions(robot_hw);
+    return true;
+  }
 
   void update(const ros::Time& time, const ros::Duration& period)
   {
@@ -85,6 +106,14 @@ public:
       this->desired_state_.velocity[i] = this->desired_joint_state_.velocity[0];
       this->desired_state_.acceleration[i] = this->desired_joint_state_.acceleration[0];
       ;
+      if (has_planned_motions_)
+      {
+        // The trajectory advances at the scaling factor s times wall time, and so does the position command:
+        // dq/dt = s v and, with s steady over a cycle, d2q/dt2 = s^2 a.
+        const double scaling_factor = this->scaling_factor_;
+        planned_motions_[i].setMotion(scaling_factor * this->desired_state_.velocity[i],
+                                      scaling_factor * scaling_factor * this->desired_state_.acceleration[i]);
+      }
 
       this->state_joint_error_.position[0] =
           angles::shortest_angular_distance(this->current_state_.position[i], this->desired_joint_state_.position[0]);
@@ -200,7 +229,35 @@ protected:
   double scaling_factor_;
 
 private:
-  /* data */
+  /*!
+   * \brief Find a planned motion handle for every joint, or none.
+   */
+  void initPlannedMotions(hardware_interface::RobotHW* robot_hw)
+  {
+    PlannedMotionInterface* planned_motion_interface = robot_hw->get<PlannedMotionInterface>();
+    if (planned_motion_interface == nullptr)
+    {
+      return;
+    }
+    std::vector<PlannedMotionHandle> planned_motions;
+    try
+    {
+      for (const std::string& joint_name : this->joint_names_)
+      {
+        planned_motions.push_back(planned_motion_interface->getHandle(joint_name));
+      }
+    }
+    catch (const hardware_interface::HardwareInterfaceException& e)
+    {
+      ROS_WARN_STREAM_NAMED(this->name_, "No planned motion sent: " << e.what());
+      return;
+    }
+    planned_motions_ = planned_motions;
+    has_planned_motions_ = true;
+  }
+
+  std::vector<PlannedMotionHandle> planned_motions_;  // In `joint_names_` order.
+  bool has_planned_motions_ = false;
 };
 }  // namespace ur_controllers
 
