@@ -620,9 +620,8 @@ void HardwareInterface::write(const ros::Time& time, const ros::Duration& period
                       [](bool is_written) { return is_written; });
       std::lock_guard<std::mutex> lock(compliance_mutex_);
       boost::optional<comm::ComplianceParameters> compliance = compliance_scheduler_.calculateActiveParameters(time);
-      // The compliant script damps relative to the planned velocity and feeds
-      // forward the planned acceleration, so a controller that does not write
-      // them (any but the scaled JTC) gets servoj.
+      // The compliant script feeds forward the planned acceleration, so a controller
+      // that does not write planned motion (any but the scaled JTC) gets servoj.
       if (compliance && !has_planned_motion)
       {
         ROS_ERROR_THROTTLE(1.0, "Compliance needs planned motion from the controller; sending servoj");
