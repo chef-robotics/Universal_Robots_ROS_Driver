@@ -202,7 +202,7 @@ protected:
   void publishProtectiveStopRatios(const ros::Time& timestamp);
   void publishJointStateExtended(const ros::Time& timestamp);
   // Account the script's compliance status, then log and publish closed summaries.
-  void updateCompliance(const ros::Time& timestamp);
+  void updateCompliance();
 
   /*!
    * \brief Read and evaluate data in order to set robot status properties for industrial
@@ -318,8 +318,10 @@ protected:
   ros::Subscriber command_sub_;
   ros::Subscriber compliance_schedule_sub_;
 
-  // Guards `compliance_scheduler_` between the schedule callback and the control loop.
+  // Guards `compliance_scheduler_` and `compliance_clock_` between the schedule
+  // callback and the control loop.
   std::mutex compliance_mutex_;
+  ScaledClock compliance_clock_;
   ComplianceScheduler compliance_scheduler_;
   // Control loop only.
   ComplianceScriptStatus compliance_script_status_;

@@ -1,14 +1,18 @@
 # How compliant the arm is during a ComplianceWindow:
-# a tool-frame spring-damper around the planned motion.
-# Tool-frame order: x, y, z, rx, ry, rz.
+# a spring-damper at the TCP around the planned motion.
+# The TCP is the one active on the robot controller (its installation's TCP
+# offset from the flange). Axis order: x, y, z, rx, ry, rz of the TCP frame.
+# The driver rejects a schedule with any value below outside its range.
 
-# [N/m, N/m, N/m, N·m/rad, N·m/rad, N·m/rad]
+# Each >= 0. [N/m, N/m, N/m, N*m/rad, N*m/rad, N*m/rad]
 float64[6] stiffness
-# [N·s/m, N·s/m, N·s/m, N·m·s/rad, N·m·s/rad, N·m·s/rad]
+# Each >= 0. [N*s/m, N*s/m, N*s/m, N*m*s/rad, N*m*s/rad, N*m*s/rad]
 float64[6] damping
-# Saturation of the spring-damper's linear force.
-float64 max_force  # [N]
+# Saturation of the spring-damper's linear force, >= 0. [N]
+float64 max_force
 # The spring force ramps linearly to zero over this long before compliance
-# ends (damping kept), so servoj takes over from an unloaded spring.
-# 0 ends compliance at full spring force.
-float64 spring_fade_duration  # [s]
+# ends (damping kept), >= 0. In scaled time, as ComplianceWindow's times.
+# 0 is a step: compliance ends at full spring force, for windows that last
+# until the arm is back on the plan. A longer ramp is for windows that end
+# with the spring loaded, so servoj takes over from an unloaded one.
+duration dt_spring_fade

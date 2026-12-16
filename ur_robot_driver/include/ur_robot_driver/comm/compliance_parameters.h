@@ -17,11 +17,11 @@ namespace comm
  */
 struct ComplianceParameters
 {
-  vector6d_t stiffness;  // Tool frame [N/m, N·m/rad].
-  vector6d_t damping;    // Tool frame [N·s/m, N·m·s/rad].
+  vector6d_t stiffness;  // TCP frame [N/m, N*m/rad].
+  vector6d_t damping;    // TCP frame [N*s/m, N*m*s/rad].
   double max_force;      // [N]
   // Scale on the spring force this cycle, in [0, 1]; see
-  // ComplianceProfile::spring_fade_duration.
+  // ComplianceProfile::dt_spring_fade.
   double spring_weight = 1.0;
 };
 

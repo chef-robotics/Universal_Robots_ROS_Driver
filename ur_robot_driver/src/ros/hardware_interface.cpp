@@ -531,10 +531,10 @@ void HardwareInterface::read(const ros::Time& time, const ros::Duration& period)
     readData(data_pkg, "time_scale_source", time_scale_source_, false, 0);
     // Written by the compliant robot script; absent from older recipes.
     readData(data_pkg, "output_int_register_24", compliance_script_status_.state, false, 0);
-    readData(data_pkg, "output_double_register_24", compliance_script_status_.deflection[0], false, 0.0);
-    readData(data_pkg, "output_double_register_25", compliance_script_status_.deflection[1], false, 0.0);
-    readData(data_pkg, "output_double_register_26", compliance_script_status_.deflection[2], false, 0.0);
-    compliance_script_status_.force =
+    readData(data_pkg, "output_double_register_24", compliance_script_status_.tcp_position_error[0], false, 0.0);
+    readData(data_pkg, "output_double_register_25", compliance_script_status_.tcp_position_error[1], false, 0.0);
+    readData(data_pkg, "output_double_register_26", compliance_script_status_.tcp_position_error[2], false, 0.0);
+    compliance_script_status_.measured_tcp_force =
         std::sqrt(fts_measurements_[0] * fts_measurements_[0] + fts_measurements_[1] * fts_measurements_[1] +
                   fts_measurements_[2] * fts_measurements_[2]);
 
@@ -550,7 +550,7 @@ void HardwareInterface::read(const ros::Time& time, const ros::Duration& period)
     publishRobotAndSafetyMode();
     publishJointStateExtended(time);
     publishProtectiveStopRatios(time);
-    updateCompliance(time);
+    updateCompliance();
     if (this->enable_temperature_log_) {
       publishJointTemperatures(time);
     }
@@ -609,6 +609,11 @@ void HardwareInterface::read(const ros::Time& time, const ros::Duration& period)
 
 void HardwareInterface::write(const ros::Time& time, const ros::Duration& period)
 {
+  {
+    // Every cycle, as the trajectory controller has just done in its update.
+    std::lock_guard<std::mutex> lock(compliance_mutex_);
+    compliance_clock_.advance(time, period, speed_scaling_combined_);
+  }
   if ((runtime_state_ == static_cast<uint32_t>(rtde_interface::RUNTIME_STATE::PLAYING) ||
        runtime_state_ == static_cast<uint32_t>(rtde_interface::RUNTIME_STATE::PAUSING)) &&
       robot_program_running_ && (!non_blocking_read_ || packet_read_))
@@ -618,8 +623,15 @@ void HardwareInterface::write(const ros::Time& time, const ros::Duration& period
       const bool has_planned_motion =
           std::all_of(is_joint_planned_motion_written_.begin(), is_joint_planned_motion_written_.end(),
                       [](bool is_written) { return is_written; });
-      std::lock_guard<std::mutex> lock(compliance_mutex_);
-      boost::optional<comm::ComplianceParameters> compliance = compliance_scheduler_.calculateActiveParameters(time);
+      boost::optional<comm::ComplianceParameters> compliance;
+      {
+        std::lock_guard<std::mutex> lock(compliance_mutex_);
+        compliance = compliance_scheduler_.calculateActiveParameters(compliance_clock_.now());
+        if (compliance && !has_planned_motion)
+        {
+          compliance_scheduler_.recordNoPlannedMotion(compliance_clock_.now());
+        }
+      }
       // The compliant script feeds forward the planned acceleration, so a controller
       // that does not write planned motion (any but the scaled JTC) gets servoj.
       if (compliance && !has_planned_motion)
@@ -841,12 +853,12 @@ void HardwareInterface::publishProtectiveStopRatios(const ros::Time& timestamp)
   }
 }
 
-void HardwareInterface::updateCompliance(const ros::Time& timestamp)
+void HardwareInterface::updateCompliance()
 {
   std::vector<ur_extra_msgs::ComplianceSummary> closed;
   {
     std::lock_guard<std::mutex> lock(compliance_mutex_);
-    compliance_scheduler_.updateSummaries(timestamp, compliance_script_status_);
+    compliance_scheduler_.updateSummaries(compliance_clock_.now(), compliance_script_status_);
     closed = compliance_scheduler_.popClosedSummaries();
   }
   for (const ur_extra_msgs::ComplianceSummary& summary : closed)
@@ -1124,40 +1136,29 @@ end
 
 void HardwareInterface::complianceScheduleCallback(const ur_extra_msgs::ComplianceScheduleConstPtr& msg)
 {
-  const ros::Time time = ros::Time::now();
   // The compliant robot script needs `direct_torque` (PolyScope >= 5.23).
   // Planning refuses to enable compliance without that script, so a window
   // here means a bug upstream.
   const VersionInformation& version = ur_driver_->getVersion();
   const bool is_compliance_supported = version.major > 5 || (version.major == 5 && version.minor >= 23);
-  std::string rejection;
+  if (!msg->windows.empty() && !is_compliance_supported)
+  {
+    // No window is ever accepted on this version, so there is none to clear.
+    ROS_ERROR_STREAM("Rejected compliance schedule: robot software " << version << " < 5.23");
+    return;
+  }
+  try
   {
     std::lock_guard<std::mutex> lock(compliance_mutex_);
-    if (!msg->windows.empty() && !is_compliance_supported)
-    {
-      std::ostringstream message;
-      message << "robot software " << version << " < 5.23";
-      rejection = message.str();
-    }
-    else
-    {
-      try
-      {
-        compliance_scheduler_.setSchedule(*msg, time);
-      }
-      catch (const std::invalid_argument& e)
-      {
-        rejection = e.what();
-      }
-    }
-    if (!rejection.empty())
-    {
-      compliance_scheduler_.clearSchedule(time);
-    }
+    compliance_scheduler_.setSchedule(*msg, compliance_clock_.now());
   }
-  if (!rejection.empty())
+  catch (const std::invalid_argument& e)
   {
-    ROS_ERROR_STREAM("Rejected compliance schedule (compliance off): " << rejection);
+    {
+      std::lock_guard<std::mutex> lock(compliance_mutex_);
+      compliance_scheduler_.clearSchedule(compliance_clock_.now());
+    }
+    ROS_ERROR_STREAM("Rejected compliance schedule (compliance off): " << e.what());
   }
 }
 
