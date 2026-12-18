@@ -1,0 +1,384 @@
+#include "ur_robot_driver/ros/compliance_scheduler.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
+
+namespace ur_driver
+{
+using ur_extra_msgs::ComplianceSchedule;
+using ur_extra_msgs::ComplianceSummary;
+
+namespace
+{
+void requireValidProfileValue(double value, const char* name, size_t profile_idx)
+{
+  if (!comm::isComplianceValueRepresentable(value) || value < 0.0)
+  {
+    std::ostringstream message;
+    message << "profile " << profile_idx << " " << name << " " << value << " is not finite, negative or too large";
+    throw std::invalid_argument(message.str());
+  }
+}
+
+comm::ComplianceParameters parametersFromProfile(const ur_extra_msgs::ComplianceProfile& profile, size_t profile_idx)
+{
+  comm::ComplianceParameters parameters;
+  for (size_t i = 0; i < parameters.stiffness.size(); ++i)
+  {
+    requireValidProfileValue(profile.stiffness[i], "stiffness", profile_idx);
+    requireValidProfileValue(profile.damping[i], "damping", profile_idx);
+    parameters.stiffness[i] = profile.stiffness[i];
+    parameters.damping[i] = profile.damping[i];
+  }
+  requireValidProfileValue(profile.max_force, "max_force", profile_idx);
+  parameters.max_force = profile.max_force;
+  return parameters;
+}
+
+void requireValidSpringFade(const ur_extra_msgs::ComplianceProfile& profile, size_t profile_idx)
+{
+  if (profile.dt_spring_fade < ros::Duration(0.0))
+  {
+    std::ostringstream message;
+    message << "profile " << profile_idx << " dt_spring_fade " << profile.dt_spring_fade << " is negative";
+    throw std::invalid_argument(message.str());
+  }
+}
+
+const char* describeEndReason(uint8_t end_reason)
+{
+  switch (end_reason)
+  {
+    case ComplianceSummary::END_WINDOW:
+      return "window ended";
+    case ComplianceSummary::END_CANCELLED:
+      return "cancelled";
+    case ComplianceSummary::END_EARLY:
+      return "robot script stopped being compliant before the window ended";
+    case ComplianceSummary::END_NOT_REPORTED:
+      return "robot script did not report the end";
+    default:
+      return "unknown end reason";
+  }
+}
+
+const char* describeNotCompliantReason(uint8_t not_compliant_reason)
+{
+  switch (not_compliant_reason)
+  {
+    case ComplianceSummary::NOT_COMPLIANT_CANCELLED:
+      return "cancelled before the robot script confirmed it was compliant";
+    case ComplianceSummary::NOT_COMPLIANT_NOT_REPORTED:
+      return "robot script did not report compliant";
+    case ComplianceSummary::NOT_COMPLIANT_NO_PLANNED_MOTION:
+      return "the arm controller wrote no planned motion, so the driver sent servoj";
+    default:
+      return "unknown reason";
+  }
+}
+
+// For a window that passed without compliance: the reason recorded during it,
+// otherwise that the script did not report compliant.
+uint8_t calculatePassedWindowReason(const ComplianceSummary& summary)
+{
+  return summary.not_compliant_reason == ComplianceSummary::NOT_COMPLIANT_NO_PLANNED_MOTION ?
+             ComplianceSummary::NOT_COMPLIANT_NO_PLANNED_MOTION :
+             ComplianceSummary::NOT_COMPLIANT_NOT_REPORTED;
+}
+
+// A schedule's wall-time stamp on the scaled clock; 0 means `now`, as for
+// trajectory goals.
+ros::Time calculateScaledStamp(const ros::Time& stamp, const ScheduleTime& now)
+{
+  if (stamp.isZero())
+  {
+    return now.scaled;
+  }
+  const double scaled_stamp = now.scaled.toSec() + (stamp - now.wall).toSec();
+  // `ros::Time` throws on negative times.
+  return scaled_stamp < 0.0 ? ros::Time() : now.scaled + (stamp - now.wall);
+}
+
+}  // namespace
+
+void ScaledClock::advance(const ros::Time& time, const ros::Duration& period, double speed_scaling)
+{
+  now_.scaled = now_.wall.isZero() ? time : now_.scaled + ros::Duration(speed_scaling * period.toSec());
+  now_.wall = time;
+}
+
+void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const ScheduleTime& now)
+{
+  // Validate everything before changing anything.
+  std::vector<comm::ComplianceParameters> profiles;
+  for (size_t i = 0; i < schedule.profiles.size(); ++i)
+  {
+    profiles.push_back(parametersFromProfile(schedule.profiles[i], i));
+    requireValidSpringFade(schedule.profiles[i], i);
+  }
+  const ros::Time stamp = calculateScaledStamp(schedule.header.stamp, now);
+  std::vector<Window> windows;
+  for (size_t i = 0; i < schedule.windows.size(); ++i)
+  {
+    const ur_extra_msgs::ComplianceWindow& window = schedule.windows[i];
+    std::ostringstream where;
+    where << "window " << i << " [" << window.dt_stamp_to_begin << ", " << window.dt_stamp_to_end << "] s";
+    if (window.dt_stamp_to_begin < ros::Duration(0.0) || window.dt_stamp_to_end <= window.dt_stamp_to_begin)
+    {
+      throw std::invalid_argument(where.str() + ": begin must be >= 0 and end > begin");
+    }
+    if (window.profile_idx >= profiles.size())
+    {
+      throw std::invalid_argument(where.str() + ": profile_idx " + std::to_string(window.profile_idx) + " of " +
+                                  std::to_string(profiles.size()));
+    }
+    if (i > 0 && window.dt_stamp_to_begin < schedule.windows[i - 1].dt_stamp_to_end)
+    {
+      throw std::invalid_argument(where.str() + ": overlaps or precedes the previous window");
+    }
+    windows.push_back(Window{ stamp + window.dt_stamp_to_begin, stamp + window.dt_stamp_to_end,
+                              profiles.at(window.profile_idx),
+                              schedule.profiles.at(window.profile_idx).dt_spring_fade });
+  }
+
+  cutWindows(stamp, now);
+  for (size_t i = 0; i < windows.size(); ++i)
+  {
+    windows_.push_back(windows[i]);
+    OpenSummary summary;
+    summary.begin = windows[i].begin;
+    summary.end = windows[i].end;
+    summary.message.schedule_seq = schedule.header.seq;
+    summary.message.profile_idx = schedule.windows[i].profile_idx;
+    // Holds for windows already past too, which no later update changes.
+    summary.message.t_window_begin = now.wall + (summary.begin - now.scaled);
+    summary.message.t_window_end = now.wall + (summary.end - now.scaled);
+    open_summaries_.push_back(summary);
+  }
+}
+
+void ComplianceScheduler::clearSchedule(const ScheduleTime& now)
+{
+  // TODO(sharanya): A cancel or abort mid-window ends compliance here at full
+  // spring force, with no fade; decide how windows should end when a
+  // trajectory is cancelled.
+  cutWindows(now.scaled, now);
+}
+
+boost::optional<comm::ComplianceParameters>
+ComplianceScheduler::calculateActiveParameters(const ScheduleTime& now) const
+{
+  for (size_t i = 0; i < windows_.size(); ++i)
+  {
+    if (!(windows_[i].begin <= now.scaled && now.scaled < windows_[i].end))
+    {
+      continue;
+    }
+    size_t last_idx = i;
+    while (last_idx + 1 < windows_.size() && windows_[last_idx + 1].begin == windows_[last_idx].end)
+    {
+      ++last_idx;
+    }
+    comm::ComplianceParameters parameters = windows_[i].parameters;
+    const ros::Duration& dt_spring_fade = windows_[last_idx].dt_spring_fade;
+    if (!dt_spring_fade.isZero())
+    {
+      parameters.spring_weight = std::min(1.0, (windows_[last_idx].end - now.scaled).toSec() / dt_spring_fade.toSec());
+    }
+    return parameters;
+  }
+  return boost::none;
+}
+
+void ComplianceScheduler::recordNoPlannedMotion(const ScheduleTime& now)
+{
+  for (OpenSummary& summary : open_summaries_)
+  {
+    if (summary.begin <= now.scaled && now.scaled < summary.end && !summary.message.was_compliant)
+    {
+      summary.message.not_compliant_reason = ComplianceSummary::NOT_COMPLIANT_NO_PLANNED_MOTION;
+    }
+  }
+}
+
+void ComplianceScheduler::updateSummaries(const ScheduleTime& now, const ComplianceScriptStatus& status)
+{
+  // Ended windows are never active again; without this the list, scanned every
+  // control cycle, would grow with every schedule.
+  windows_.erase(std::remove_if(windows_.begin(), windows_.end(),
+                                [&now](const Window& window) { return window.end <= now.scaled; }),
+                 windows_.end());
+  for (OpenSummary& summary : open_summaries_)
+  {
+    updateWindowWallTimes(summary, now);
+  }
+
+  // Once the next window begins, the script's status belongs to it.
+  while (open_summaries_.size() >= 2 && now.scaled >= open_summaries_[1].begin)
+  {
+    ComplianceSummary& superseded = open_summaries_.front().message;
+    if (superseded.was_compliant)
+    {
+      superseded.end_reason = ComplianceSummary::END_WINDOW;
+    }
+    else
+    {
+      superseded.not_compliant_reason = calculatePassedWindowReason(superseded);
+    }
+    closeFrontSummary(now);
+  }
+  if (open_summaries_.empty() || now.scaled < open_summaries_.front().begin)
+  {
+    return;
+  }
+  const bool has_window_ended = now.scaled >= open_summaries_.front().end;
+  ComplianceSummary& summary = open_summaries_.front().message;
+  summary.max_measured_tcp_force = std::max(summary.max_measured_tcp_force, status.measured_tcp_force);
+
+  if (status.state == static_cast<int32_t>(ComplianceScriptState::COMPLIANT))
+  {
+    if (!summary.was_compliant)
+    {
+      summary.was_compliant = true;
+      summary.not_compliant_reason = ComplianceSummary::NOT_COMPLIANT_NOT_APPLICABLE;
+      summary.t_compliance_begin = now.wall;
+    }
+    summary.t_compliance_end = now.wall;
+    summary.max_tcp_position_error_x =
+        std::max(summary.max_tcp_position_error_x, std::abs(status.tcp_position_error[0]));
+    summary.max_tcp_position_error_y =
+        std::max(summary.max_tcp_position_error_y, std::abs(status.tcp_position_error[1]));
+    summary.max_tcp_position_error_z = std::max(summary.max_tcp_position_error_z, status.tcp_position_error[2]);
+    summary.exit_tcp_position_error_z = status.tcp_position_error[2];
+    if (has_window_ended && now.wall >= summary.t_window_end + ros::Duration(k_max_end_report_delay))
+    {
+      summary.end_reason = ComplianceSummary::END_NOT_REPORTED;
+      closeFrontSummary(now);
+    }
+    return;
+  }
+  if (summary.was_compliant)
+  {
+    // The script ends compliance only when the window ends.
+    summary.end_reason = has_window_ended ? ComplianceSummary::END_WINDOW : ComplianceSummary::END_EARLY;
+    closeFrontSummary(now);
+    return;
+  }
+  if (has_window_ended)
+  {
+    summary.not_compliant_reason = calculatePassedWindowReason(summary);
+    closeFrontSummary(now);
+  }
+}
+
+std::vector<ComplianceSummary> ComplianceScheduler::popClosedSummaries()
+{
+  std::vector<ComplianceSummary> closed;
+  closed.swap(closed_summaries_);
+  return closed;
+}
+
+void ComplianceScheduler::updateWindowWallTimes(OpenSummary& summary, const ScheduleTime& now)
+{
+  if (now.scaled < summary.begin)
+  {
+    summary.message.t_window_begin = now.wall + (summary.begin - now.scaled);
+  }
+  if (now.scaled < summary.end)
+  {
+    summary.message.t_window_end = now.wall + (summary.end - now.scaled);
+  }
+}
+
+void ComplianceScheduler::cutWindows(const ros::Time& cutoff, const ScheduleTime& now)
+{
+  std::vector<Window> kept_windows;
+  for (Window window : windows_)
+  {
+    if (window.begin >= cutoff)
+    {
+      continue;
+    }
+    window.end = std::min(window.end, cutoff);
+    kept_windows.push_back(window);
+  }
+  windows_.swap(kept_windows);
+
+  // A window cut to end later still ends normally then; one cut at or
+  // before `now` (or dropped) is cancelled now.
+  std::deque<OpenSummary> kept_summaries;
+  for (OpenSummary& summary : open_summaries_)
+  {
+    if (summary.end <= cutoff)
+    {
+      kept_summaries.push_back(summary);
+    }
+    else if (summary.begin < cutoff && cutoff > now.scaled)
+    {
+      summary.end = cutoff;
+      updateWindowWallTimes(summary, now);
+      kept_summaries.push_back(summary);
+    }
+    else
+    {
+      closeCancelledSummary(summary, now);
+    }
+  }
+  open_summaries_.swap(kept_summaries);
+}
+
+void ComplianceScheduler::closeCancelledSummary(OpenSummary& summary, const ScheduleTime& now)
+{
+  if (summary.message.was_compliant)
+  {
+    summary.message.end_reason = ComplianceSummary::END_CANCELLED;
+  }
+  else
+  {
+    summary.message.not_compliant_reason = ComplianceSummary::NOT_COMPLIANT_CANCELLED;
+  }
+  summary.message.header.stamp = now.wall;
+  closed_summaries_.push_back(summary.message);
+}
+
+void ComplianceScheduler::closeFrontSummary(const ScheduleTime& now)
+{
+  open_summaries_.front().message.header.stamp = now.wall;
+  closed_summaries_.push_back(open_summaries_.front().message);
+  open_summaries_.pop_front();
+}
+
+ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& summary)
+{
+  if (!summary.was_compliant)
+  {
+    return summary.not_compliant_reason == ComplianceSummary::NOT_COMPLIANT_CANCELLED ?
+               ComplianceSummarySeverity::NONE :
+               ComplianceSummarySeverity::WARNING;
+  }
+  if (summary.end_reason == ComplianceSummary::END_WINDOW)
+  {
+    return ComplianceSummarySeverity::NONE;
+  }
+  return ComplianceSummarySeverity::WARNING;
+}
+
+std::string describeComplianceSummary(const ComplianceSummary& summary)
+{
+  std::ostringstream description;
+  description << std::fixed << std::setprecision(3) << "Compliance window [" << summary.t_window_begin.toSec() << ", "
+              << summary.t_window_end.toSec() << "] s (profile " << static_cast<int>(summary.profile_idx) << ") ";
+  if (!summary.was_compliant)
+  {
+    description << "never ran: " << describeNotCompliantReason(summary.not_compliant_reason);
+    return description.str();
+  }
+  description << "compliant [" << summary.t_compliance_begin.toSec() << ", " << summary.t_compliance_end.toSec()
+              << "] s, ended: " << describeEndReason(summary.end_reason);
+  return description.str();
+}
+
+}  // namespace ur_driver
