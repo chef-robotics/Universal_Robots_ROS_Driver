@@ -162,6 +162,9 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
 
 void ComplianceScheduler::clearSchedule(const ScheduleTime& now)
 {
+  // TODO(sharanya): A cancel or abort mid-window ends compliance here at full
+  // spring force, with no fade; decide how windows should end when a
+  // trajectory is cancelled.
   cutWindows(now.scaled, now);
 }
 
