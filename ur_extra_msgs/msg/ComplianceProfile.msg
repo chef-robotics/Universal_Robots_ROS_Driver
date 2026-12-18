@@ -15,4 +15,7 @@ float64 max_force
 # 0 is a step: compliance ends at full spring force, for windows that last
 # until the arm is back on the plan. A longer ramp is for windows that end
 # with the spring loaded, so servoj takes over from an unloaded one.
+# The ramp ends at the window's end, including an end cut short by a later
+# schedule: a cut less than this far ahead starts it part-way down, one on
+# receipt skips it, and windows lasting less than this start below full force.
 duration dt_spring_fade
