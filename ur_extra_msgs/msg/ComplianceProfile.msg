@@ -2,7 +2,7 @@
 # a spring-damper at the TCP around the planned motion.
 # The TCP is the one active on the robot controller (its installation's TCP
 # offset from the flange). Axis order: x, y, z, rx, ry, rz of the TCP frame.
-# The driver rejects a schedule with any value below outside its range.
+# The driver rejects a schedule with any value outside its range.
 
 # Each >= 0. [N/m, N/m, N/m, N*m/rad, N*m/rad, N*m/rad]
 float64[6] stiffness
