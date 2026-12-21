@@ -193,7 +193,9 @@ private:
 enum class ComplianceSummarySeverity
 {
   NONE,     ///< Normal outcome: compliance ended with the window, or the window was cancelled before it was compliant.
-  WARNING,  ///< Compliance ended early or never ran.
+  WARNING,  ///< Compliance ended early, or never ran for want of planned motion.
+  ERROR,    ///< Something is wrong: a planned compliant contact ran stiff (the script never reported torque
+            ///< control), or the script still reported it well after the window ended.
 };
 
 ComplianceSummarySeverity classifyComplianceSummary(const ur_extra_msgs::ComplianceSummary& summary);

@@ -290,7 +290,7 @@ TEST(ComplianceScheduler, warnsWhenComplianceEndsEarly)
   EXPECT_TRUE(isActive(scheduler, at(1.4)));
 }
 
-TEST(ComplianceScheduler, warnsWhenScriptNeverReportsCompliant)
+TEST(ComplianceScheduler, errorsWhenScriptNeverReportsCompliant)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
@@ -302,7 +302,7 @@ TEST(ComplianceScheduler, warnsWhenScriptNeverReportsCompliant)
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_FALSE(summaries[0].was_compliant);
   EXPECT_EQ(summaries[0].not_compliant_reason, ComplianceSummary::NOT_COMPLIANT_NOT_REPORTED);
-  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::WARNING);
+  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::ERROR);
 }
 
 TEST(ComplianceScheduler, reportsMissingPlannedMotion)
@@ -362,7 +362,7 @@ TEST(ComplianceScheduler, closesWhenScriptStaysCompliant)
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_NOT_REPORTED);
-  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::WARNING);
+  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::ERROR);
 }
 
 TEST(ComplianceScheduler, cancelsPendingWindowQuietly)

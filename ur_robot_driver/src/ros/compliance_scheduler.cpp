@@ -351,15 +351,26 @@ ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& sum
 {
   if (!summary.was_compliant)
   {
-    return summary.not_compliant_reason == ComplianceSummary::NOT_COMPLIANT_CANCELLED ?
-               ComplianceSummarySeverity::NONE :
-               ComplianceSummarySeverity::WARNING;
+    switch (summary.not_compliant_reason)
+    {
+      case ComplianceSummary::NOT_COMPLIANT_CANCELLED:
+        return ComplianceSummarySeverity::NONE;
+      case ComplianceSummary::NOT_COMPLIANT_NOT_REPORTED:
+        return ComplianceSummarySeverity::ERROR;
+      default:
+        // No planned motion also logs its own throttled error.
+        return ComplianceSummarySeverity::WARNING;
+    }
   }
-  if (summary.end_reason == ComplianceSummary::END_WINDOW)
+  switch (summary.end_reason)
   {
-    return ComplianceSummarySeverity::NONE;
+    case ComplianceSummary::END_WINDOW:
+      return ComplianceSummarySeverity::NONE;
+    case ComplianceSummary::END_NOT_REPORTED:
+      return ComplianceSummarySeverity::ERROR;
+    default:
+      return ComplianceSummarySeverity::WARNING;
   }
-  return ComplianceSummarySeverity::WARNING;
 }
 
 std::string describeComplianceSummary(const ComplianceSummary& summary)

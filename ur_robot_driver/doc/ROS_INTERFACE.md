@@ -855,7 +855,7 @@ Whenever the runtime state of the "External Control" program node in the UR-prog
 
 ##### compliance_summary (ur_extra_msgs/ComplianceSummary)
 
-One message per window of `compliance_schedule`, published once compliance for that window has ended: whether it ran (and if not, why), how it ended, peak measured TCP force, and TCP position error. `schedule_seq` is the `header.seq` of the schedule the window came from. Read back from the compliant robot script through RTDE output registers (int 24: state, double 24–26: TCP position error, the script's lagged plan minus actual, along the lagged plan's TCP axes). Windows that end early or never run are also logged as warnings.
+One message per window of `compliance_schedule`, published once compliance for that window has ended: whether it ran (and if not, why), how it ended, peak measured TCP force, and TCP position error. `schedule_seq` is the `header.seq` of the schedule the window came from. Read back from the compliant robot script through RTDE output registers (int 24: state, double 24–26: TCP position error, the script's lagged plan minus actual, along the lagged plan's TCP axes). Windows that end early or never run are also logged as warnings, and as errors when a planned compliant window ran stiff (`NOT_COMPLIANT_NOT_REPORTED`) or the script still reported torque control well after the window ended (`END_NOT_REPORTED`).
 
 #### Subscribed topics
 
