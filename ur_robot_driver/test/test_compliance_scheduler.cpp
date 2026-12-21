@@ -591,6 +591,37 @@ TEST(ComplianceScheduler, springFadesOnlyBeforeComplianceEnds)
   EXPECT_NEAR(scheduler.calculateActiveParameters(at(1.55))->spring_weight, 0.25, 1e-9);
 }
 
+TEST(ComplianceScheduler, cutDuringSpringFadeRestartsItFromTheCut)
+{
+  // Window [1.0, 1.5] s fading over its last 0.2 s.
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.profiles[0].dt_spring_fade = ros::Duration(0.2);
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(schedule, at(0.0));
+  EXPECT_NEAR(scheduler.calculateActiveParameters(at(1.4))->spring_weight, 0.5, 1e-9);
+  // An empty schedule stamped 1.45 s cuts the window there: the fade
+  // continues toward the cut, a step down from 0.5.
+  ComplianceSchedule cut;
+  cut.header.stamp = at(1.45).wall;
+  scheduler.setSchedule(cut, at(1.4));
+  EXPECT_NEAR(scheduler.calculateActiveParameters(at(1.4))->spring_weight, 0.25, 1e-9);
+  EXPECT_NEAR(scheduler.calculateActiveParameters(at(1.44))->spring_weight, 0.05, 1e-9);
+  EXPECT_FALSE(isActive(scheduler, at(1.45)));
+}
+
+TEST(ComplianceScheduler, clearDuringSpringFadeEndsComplianceAtOnce)
+{
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.profiles[0].dt_spring_fade = ros::Duration(0.2);
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(schedule, at(0.0));
+  EXPECT_NEAR(scheduler.calculateActiveParameters(at(1.4))->spring_weight, 0.5, 1e-9);
+  // A cancel or abort: no fade, compliance ends this cycle (see the TODO in
+  // clearSchedule).
+  scheduler.clearSchedule(at(1.4));
+  EXPECT_FALSE(isActive(scheduler, at(1.4)));
+}
+
 TEST(ComplianceScheduler, dropsEndedWindows)
 {
   ComplianceScheduler scheduler;
