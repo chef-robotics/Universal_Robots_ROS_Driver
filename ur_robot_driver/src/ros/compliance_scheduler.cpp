@@ -16,9 +16,10 @@ namespace
 {
 // The sender validates schedules; the driver only refuses values the packet
 // cannot carry.
-void requireRepresentableProfileValue(double value, const char* name, size_t profile_idx)
+void requireRepresentableProfileValue(double value, const char* name, size_t profile_idx,
+                                      int32_t multiplier = comm::k_compliance_multiplier)
 {
-  if (!comm::isComplianceValueRepresentable(value))
+  if (!comm::isComplianceValueRepresentable(value, multiplier))
   {
     std::ostringstream message;
     message << "profile " << profile_idx << " " << name << " " << value << " is not finite or too large";
@@ -52,6 +53,19 @@ ros::Time calculateWindowTime(const ros::Time& stamp, const ros::Duration& dt_st
   return stamp + dt_stamp_to_time;
 }
 
+ComplianceEarlyExit earlyExitFromProfile(const ur_extra_msgs::ComplianceProfile& profile, size_t profile_idx)
+{
+  ComplianceEarlyExit early_exit;
+  early_exit.dt_early_exit = profile.dt_early_exit;
+  early_exit.max_joint_speed_error = profile.early_exit_max_joint_speed_error;
+  early_exit.max_joint_position_error = profile.early_exit_max_joint_position_error;
+  requireRepresentableProfileValue(early_exit.max_joint_speed_error, "early_exit_max_joint_speed_error", profile_idx,
+                                   comm::k_compliance_early_exit_multiplier);
+  requireRepresentableProfileValue(early_exit.max_joint_position_error, "early_exit_max_joint_position_error",
+                                   profile_idx, comm::k_compliance_early_exit_multiplier);
+  return early_exit;
+}
+
 const char* describeEndReason(uint8_t end_reason)
 {
   switch (end_reason)
@@ -64,6 +78,8 @@ const char* describeEndReason(uint8_t end_reason)
       return "robot script stopped being compliant before the window ended";
     case ComplianceSummary::END_NOT_REPORTED:
       return "robot script did not report the end";
+    case ComplianceSummary::END_ON_PLAN:
+      return "exited to servoj within the profile's early-exit limits";
     default:
       return "unknown end reason";
   }
@@ -124,9 +140,11 @@ ComplianceScheduler::PreparedSchedule ComplianceScheduler::prepareSchedule(const
 {
   PreparedSchedule prepared;
   std::vector<comm::ComplianceParameters> profiles;
+  std::vector<ComplianceEarlyExit> early_exits;
   for (size_t i = 0; i < schedule.profiles.size(); ++i)
   {
     profiles.push_back(parametersFromProfile(schedule.profiles[i], i));
+    early_exits.push_back(earlyExitFromProfile(schedule.profiles[i], i));
   }
   prepared.stamp = calculateScaledStamp(schedule.header.stamp, now);
   for (size_t i = 0; i < schedule.windows.size(); ++i)
@@ -142,7 +160,8 @@ ComplianceScheduler::PreparedSchedule ComplianceScheduler::prepareSchedule(const
     const Window prepared_window{ calculateWindowTime(prepared.stamp, window.dt_stamp_to_start, where.str()),
                                   calculateWindowTime(prepared.stamp, window.dt_stamp_to_end, where.str()),
                                   profiles.at(window.profile_idx),
-                                  schedule.profiles.at(window.profile_idx).dt_spring_fade };
+                                  schedule.profiles.at(window.profile_idx).dt_spring_fade,
+                                  early_exits.at(window.profile_idx) };
     prepared.windows.push_back(prepared_window);
     OpenSummary summary;
     summary.start = prepared_window.start;
@@ -187,10 +206,17 @@ ComplianceScheduler::calculateActiveParameters(const ScheduleTime& now) const
       ++last_idx;
     }
     comm::ComplianceParameters parameters = windows_[i].parameters;
+    const ros::Duration dt_until_end = windows_[last_idx].end - now.scaled;
     const ros::Duration& dt_spring_fade = windows_[last_idx].dt_spring_fade;
     if (!dt_spring_fade.isZero())
     {
-      parameters.spring_weight = std::min(1.0, (windows_[last_idx].end - now.scaled).toSec() / dt_spring_fade.toSec());
+      parameters.spring_weight = std::min(1.0, dt_until_end.toSec() / dt_spring_fade.toSec());
+    }
+    const ComplianceEarlyExit& early_exit = windows_[last_idx].early_exit;
+    if (dt_until_end <= early_exit.dt_early_exit)
+    {
+      parameters.early_exit_max_joint_speed_error = early_exit.max_joint_speed_error;
+      parameters.early_exit_max_joint_position_error = early_exit.max_joint_position_error;
     }
     return parameters;
   }
@@ -266,8 +292,16 @@ void ComplianceScheduler::updateSummaries(const ScheduleTime& now, const Complia
   }
   if (summary.was_compliant)
   {
-    // The script ends compliance only when the window ends.
-    summary.end_reason = has_window_ended ? ComplianceSummary::END_WINDOW : ComplianceSummary::END_EARLY;
+    // The script ends compliance before the window does only by an early
+    // exit.
+    if (status.state == static_cast<int32_t>(ComplianceScriptState::TORQUE_EXITED_ON_PLAN))
+    {
+      summary.end_reason = ComplianceSummary::END_ON_PLAN;
+    }
+    else
+    {
+      summary.end_reason = has_window_ended ? ComplianceSummary::END_WINDOW : ComplianceSummary::END_EARLY;
+    }
     closeFrontSummary(now);
     return;
   }
@@ -378,6 +412,7 @@ ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& sum
   switch (summary.end_reason)
   {
     case ComplianceSummary::END_WINDOW:
+    case ComplianceSummary::END_ON_PLAN:
       return ComplianceSummarySeverity::NONE;
     case ComplianceSummary::END_NOT_REPORTED:
       return ComplianceSummarySeverity::ERROR;

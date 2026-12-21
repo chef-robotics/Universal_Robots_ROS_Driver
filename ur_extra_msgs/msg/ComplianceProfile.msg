@@ -20,3 +20,15 @@ float64 max_force
 # schedule: a cut less than this far ahead starts it part-way down, one on
 # receipt skips it, and windows lasting less than this start below full force.
 duration dt_spring_fade
+
+# Early exit: over the last `dt_early_exit` before compliance ends (in scaled
+# time, as `dt_spring_fade`), the robot script switches to servoj on the first
+# cycle the arm tracks the plan within both limits, and stays there. Each limit
+# bounds the Euclidean norm over the six joints of actual minus planned.
+# Without that cycle, compliance ends when its window does. All three 0 never
+# exits early; otherwise each is > 0.
+duration dt_early_exit
+# [rad/s]
+float64 early_exit_max_joint_speed_error
+# [rad]
+float64 early_exit_max_joint_position_error

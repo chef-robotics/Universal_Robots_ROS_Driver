@@ -44,13 +44,15 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
 {
   using ur_driver::comm::ReverseInterface;
   const size_t packet_size = ReverseInterface::k_command_packet_size;
-  ASSERT_EQ(packet_size, 34 * sizeof(int32_t));
+  ASSERT_EQ(packet_size, 36 * sizeof(int32_t));
   ur_driver::comm::ComplianceParameters compliance;
   compliance.stiffness = { { 20000.0, 20000.0, 12000.0, 600.0, 600.0, 600.0 } };
   compliance.damping = { { 630.0, 630.0, 490.0, 11.0, 11.0, 11.0 } };
   // Rounded, not truncated: 2.6 -> 3.
   compliance.max_force = 0.026;
   compliance.spring_weight = 0.123456;
+  compliance.early_exit_max_joint_speed_error = 0.5;
+  compliance.early_exit_max_joint_position_error = 0.1;
   const ur_driver::vector6d_t positions = { { 0.1, -0.2, 0.3, -0.4, 0.5, -0.6 } };
   ur_driver::comm::PlannedMotion planned_motion;
   planned_motion.velocities = { { 1.5, -0.25, 0.0, 0.0, 0.0, -3.0 } };
@@ -73,6 +75,8 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
   EXPECT_EQ(extractPacketInt(buffer.data(), 31), 1100);
   EXPECT_EQ(extractPacketInt(buffer.data(), 32), 3);
   EXPECT_EQ(extractPacketInt(buffer.data(), 33), 12346);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 34), 50000);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 35), 10000);
 
   ReverseInterface::packCommand(buffer.data(), &positions, nullptr, ur_driver::comm::ControlMode::MODE_SERVOJ,
                                 nullptr);
@@ -82,7 +86,7 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
   {
     EXPECT_EQ(extractPacketInt(buffer.data(), i), 0) << i;
   }
-  for (size_t i = 20; i < 34; ++i)
+  for (size_t i = 20; i < 36; ++i)
   {
     EXPECT_EQ(extractPacketInt(buffer.data(), i), 0) << i;
   }
