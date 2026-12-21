@@ -633,15 +633,14 @@ void HardwareInterface::write(const ros::Time& time, const ros::Duration& period
           compliance_scheduler_.recordNoPlannedMotion(compliance_clock_.now());
         }
       }
-      // The compliant script feeds forward the planned acceleration, so a controller
-      // that does not write planned motion (any but the scaled JTC) gets servoj.
-      if (compliance && !has_planned_motion)
+      const comm::ControlMode mode =
+          comm::ReverseInterface::chooseServoMode(static_cast<bool>(compliance), has_planned_motion);
+      // A controller that does not write planned motion (any but the scaled JTC) gets servoj.
+      if (compliance && mode != comm::ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE)
       {
         ROS_ERROR_THROTTLE(1.0, "Compliance needs planned motion from the controller; sending servoj");
         compliance = boost::none;
       }
-      const comm::ControlMode mode =
-          compliance ? comm::ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE : comm::ControlMode::MODE_SERVOJ;
       const comm::PlannedMotion* planned_motion = has_planned_motion ? &planned_motion_ : nullptr;
       ur_driver_->writeJointCommand(joint_position_command_, planned_motion, mode,
                                     compliance ? &*compliance : nullptr);
@@ -1144,8 +1143,7 @@ void HardwareInterface::complianceScheduleCallback(const ur_extra_msgs::Complian
   // Planning refuses to enable compliance without that script, so a window
   // here means a bug upstream.
   const VersionInformation& version = ur_driver_->getVersion();
-  const bool is_compliance_supported = version.major > 5 || (version.major == 5 && version.minor >= 23);
-  if (!msg->windows.empty() && !is_compliance_supported)
+  if (!msg->windows.empty() && !isComplianceSupported(version))
   {
     // No window is ever accepted on this version, so there is none to clear.
     ROS_ERROR_STREAM("Rejected compliance schedule: robot software " << version << " < 5.23");

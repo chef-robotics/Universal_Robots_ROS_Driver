@@ -13,6 +13,7 @@
 #include <ur_extra_msgs/ComplianceSummary.h>
 
 #include "ur_robot_driver/comm/compliance_parameters.h"
+#include "ur_robot_driver/ur/version_information.h"
 
 namespace ur_driver
 {
@@ -214,6 +215,12 @@ private:
   std::deque<OpenSummary> open_summaries_;
   std::vector<ur_extra_msgs::ComplianceSummary> closed_summaries_;
 };
+
+/*!
+ * \brief Whether the robot software runs the compliant robot script, which
+ * needs `direct_torque` (PolyScope >= 5.23).
+ */
+bool isComplianceSupported(const VersionInformation& version);
 
 /*!
  * \brief How loudly a closed summary should be logged.

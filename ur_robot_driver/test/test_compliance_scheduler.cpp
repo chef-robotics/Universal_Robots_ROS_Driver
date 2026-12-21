@@ -694,6 +694,21 @@ TEST(ComplianceScheduler, preparesWithoutChangingAnything)
   EXPECT_TRUE(isActive(scheduler, at(1.05)));
 }
 
+TEST(ComplianceSupport, startsAtPolyScope5_23)
+{
+  const auto version = [](uint32_t major, uint32_t minor) {
+    ur_driver::VersionInformation version;
+    version.major = major;
+    version.minor = minor;
+    return version;
+  };
+  EXPECT_FALSE(ur_driver::isComplianceSupported(version(5, 22)));
+  EXPECT_FALSE(ur_driver::isComplianceSupported(version(3, 15)));
+  EXPECT_TRUE(ur_driver::isComplianceSupported(version(5, 23)));
+  EXPECT_TRUE(ur_driver::isComplianceSupported(version(5, 25)));
+  EXPECT_TRUE(ur_driver::isComplianceSupported(version(6, 0)));
+}
+
 TEST(ScaledClock, advancesAtTheSpeedScaling)
 {
   ScaledClock clock;

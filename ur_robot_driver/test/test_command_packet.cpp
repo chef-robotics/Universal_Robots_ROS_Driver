@@ -111,6 +111,24 @@ TEST(ReverseInterface, saturatesPlannedMotionOutsideInt32)
   EXPECT_EQ(extractPacketInt(buffer.data(), 14), max);
 }
 
+TEST(ReverseInterface, choosesTorqueWithTcpComplianceOnlyWithProfileAndPlannedMotion)
+{
+  using ur_driver::comm::ControlMode;
+  using ur_driver::comm::ReverseInterface;
+  EXPECT_EQ(ReverseInterface::chooseServoMode(true, true), ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE);
+  // A controller that wrote no planned motion gets servoj.
+  EXPECT_EQ(ReverseInterface::chooseServoMode(true, false), ControlMode::MODE_SERVOJ);
+  EXPECT_EQ(ReverseInterface::chooseServoMode(false, true), ControlMode::MODE_SERVOJ);
+  EXPECT_EQ(ReverseInterface::chooseServoMode(false, false), ControlMode::MODE_SERVOJ);
+}
+
+TEST(PlannedVelocity, isScaledTrajectoryVelocity)
+{
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedVelocity(1.0, 2.0), 2.0);
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedVelocity(0.5, 2.0), 1.0);
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedVelocity(0.0, 2.0), 0.0);
+}
+
 TEST(PlannedAcceleration, isScaledTrajectoryAccelerationAtSteadyScaling)
 {
   EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedAcceleration(1.0, 0.0, 2.0, 3.0), 3.0);

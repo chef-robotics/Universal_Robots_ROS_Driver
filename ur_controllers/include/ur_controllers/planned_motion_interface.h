@@ -10,6 +10,18 @@
 namespace ur_controllers
 {
 /*!
+ * \brief Planned joint velocity of a trajectory played at speed scaling s:
+ * for q(tau(t)) with dtau/dt = s, dq/dt = s v.
+ *
+ * \param scaling_factor s.
+ * \param velocity v, the trajectory's velocity in trajectory time [rad/s].
+ */
+inline double calculatePlannedVelocity(double scaling_factor, double velocity)
+{
+  return scaling_factor * velocity;
+}
+
+/*!
  * \brief Wall-time acceleration [rad/s^2] of a trajectory played at a speed
  * scaling s that may be changing: for q(tau(t)) with dtau/dt = s,
  * d2q/dt2 = s^2 a + (ds/dt) v.

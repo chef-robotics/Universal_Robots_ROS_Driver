@@ -355,6 +355,11 @@ void ComplianceScheduler::closeFrontSummary(const ScheduleTime& now)
   open_summaries_.pop_front();
 }
 
+bool isComplianceSupported(const VersionInformation& version)
+{
+  return version.major > 5 || (version.major == 5 && version.minor >= 23);
+}
+
 ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& summary)
 {
   if (!summary.was_compliant)

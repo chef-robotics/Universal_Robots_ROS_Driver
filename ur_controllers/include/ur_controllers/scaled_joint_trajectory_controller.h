@@ -120,7 +120,7 @@ public:
         // The trajectory advances at the scaling factor s times wall time, and so does the position command.
         const double scaling_factor = this->scaling_factor_;
         planned_motions_[i].setMotion(
-            scaling_factor * this->desired_state_.velocity[i],
+            calculatePlannedVelocity(scaling_factor, this->desired_state_.velocity[i]),
             calculatePlannedAcceleration(scaling_factor, scaling_factor_rate, this->desired_state_.velocity[i],
                                          this->desired_state_.acceleration[i]));
       }

@@ -135,6 +135,17 @@ public:
            (compliance != nullptr && planned_motion != nullptr);
   }
 
+  /*!
+   * \brief Mode for a servo command: MODE_TORQUE_WITH_TCP_COMPLIANCE when a
+   * compliance profile is active and the controller wrote planned motion
+   * (the script feeds forward the planned accelerations), else MODE_SERVOJ.
+   */
+  static ControlMode chooseServoMode(bool is_profile_active, bool has_planned_motion)
+  {
+    return is_profile_active && has_planned_motion ? ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE :
+                                                     ControlMode::MODE_SERVOJ;
+  }
+
   // Keepalive, 6 joint values, 6 planned joint velocities, 6 planned joint
   // accelerations, control mode, compliance values, each a big-endian
   // int32. The robot script reads exactly this many integers.
