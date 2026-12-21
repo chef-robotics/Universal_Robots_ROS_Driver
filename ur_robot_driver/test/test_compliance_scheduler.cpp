@@ -627,6 +627,27 @@ TEST(ComplianceScheduler, describesTimesRelativeToTheWindowStart)
       << description;
 }
 
+TEST(ComplianceScheduler, preparesWithoutChangingAnything)
+{
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(makeSchedule(), at(0.0));
+  ComplianceSchedule bad = makeSchedule();
+  bad.windows[0].profile_idx = 1;
+  EXPECT_THROW(ComplianceScheduler::prepareSchedule(bad, at(1.1)), std::invalid_argument);
+  // Prepared but not applied.
+  ComplianceSchedule empty = makeSchedule();
+  empty.header.stamp = at(1.1).wall;
+  empty.windows.clear();
+  ComplianceScheduler::PreparedSchedule prepared = ComplianceScheduler::prepareSchedule(empty, at(1.1));
+  EXPECT_TRUE(isActive(scheduler, at(1.2)));
+  EXPECT_TRUE(isActive(scheduler, at(1.05)));
+  // Applied a cycle later, as after waiting for the lock: the stamp (1.1) is
+  // where it was prepared, so the running window is cut there.
+  scheduler.applySchedule(std::move(prepared), at(1.102));
+  EXPECT_FALSE(isActive(scheduler, at(1.2)));
+  EXPECT_TRUE(isActive(scheduler, at(1.05)));
+}
+
 TEST(ScaledClock, advancesAtTheSpeedScaling)
 {
   ScaledClock clock;

@@ -25,6 +25,7 @@
  */
 //----------------------------------------------------------------------
 #include <pluginlib/class_list_macros.hpp>
+#include <utility>
 #include "ur_robot_driver/ros/hardware_interface.h"
 #include "ur_robot_driver/ur/tool_communication.h"
 #include <ur_robot_driver/exceptions.h>
@@ -1150,17 +1151,27 @@ void HardwareInterface::complianceScheduleCallback(const ur_extra_msgs::Complian
     ROS_ERROR_STREAM("Rejected compliance schedule: robot software " << version << " < 5.23");
     return;
   }
-  try
+  // Checked and converted outside the lock, which the control loop takes
+  // every cycle; held only to read the clock and to apply.
+  ScheduleTime now;
   {
     std::lock_guard<std::mutex> lock(compliance_mutex_);
-    compliance_scheduler_.setSchedule(*msg, compliance_clock_.now());
+    now = compliance_clock_.now();
+  }
+  ComplianceScheduler::PreparedSchedule prepared;
+  try
+  {
+    prepared = ComplianceScheduler::prepareSchedule(*msg, now);
   }
   catch (const std::invalid_argument& e)
   {
     // The windows already held stay: the sender validates schedules, so this
     // means a bug upstream, not a reason to drop a running window.
     ROS_ERROR_STREAM("Ignored compliance schedule: " << e.what());
+    return;
   }
+  std::lock_guard<std::mutex> lock(compliance_mutex_);
+  compliance_scheduler_.applySchedule(std::move(prepared), compliance_clock_.now());
 }
 
 void HardwareInterface::commandCallback(const std_msgs::StringConstPtr& msg)

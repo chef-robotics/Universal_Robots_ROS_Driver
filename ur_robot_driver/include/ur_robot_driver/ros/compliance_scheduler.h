@@ -111,6 +111,8 @@ public:
    * The sender validates schedules (window order and timing, value ranges);
    * this only refuses what the driver cannot apply.
    *
+   * Same as applySchedule(prepareSchedule(schedule, now), now).
+   *
    * \throws std::invalid_argument If a window's profile index is out of range,
    * a window time is outside `ros::Time`'s range, or a profile value is not
    * finite or beyond the packet's range; nothing changes then.
@@ -179,6 +181,32 @@ private:
   // Stamp the front open summary and move it to the closed ones.
   void closeFrontSummary(const ScheduleTime& now);
 
+public:
+  // A schedule checked and converted by prepareSchedule(), for applySchedule().
+  struct PreparedSchedule
+  {
+    // On the scaled clock.
+    ros::Time stamp;
+    std::vector<Window> windows;
+    std::vector<OpenSummary> summaries;
+  };
+
+  /*!
+   * \brief The checking and conversion half of setSchedule(), which reads no
+   * state, so a caller can run it without holding the lock it takes for
+   * applySchedule().
+   *
+   * \throws std::invalid_argument As setSchedule().
+   */
+  static PreparedSchedule prepareSchedule(const ur_extra_msgs::ComplianceSchedule& schedule, const ScheduleTime& now);
+
+  /*!
+   * \brief The applying half of setSchedule(). `now` may be later than the one
+   * `prepared` was made with, by the time the caller waited for its lock.
+   */
+  void applySchedule(PreparedSchedule prepared, const ScheduleTime& now);
+
+private:
   // Ordered and non-overlapping; those not ended as of the last
   // `updateSummaries`.
   std::vector<Window> windows_;

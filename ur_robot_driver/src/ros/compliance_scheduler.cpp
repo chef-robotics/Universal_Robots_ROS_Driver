@@ -116,14 +116,19 @@ void ScaledClock::advance(const ros::Time& time, const ros::Duration& period, do
 
 void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const ScheduleTime& now)
 {
-  // Validate everything before changing anything.
+  applySchedule(prepareSchedule(schedule, now), now);
+}
+
+ComplianceScheduler::PreparedSchedule ComplianceScheduler::prepareSchedule(const ComplianceSchedule& schedule,
+                                                                           const ScheduleTime& now)
+{
+  PreparedSchedule prepared;
   std::vector<comm::ComplianceParameters> profiles;
   for (size_t i = 0; i < schedule.profiles.size(); ++i)
   {
     profiles.push_back(parametersFromProfile(schedule.profiles[i], i));
   }
-  const ros::Time stamp = calculateScaledStamp(schedule.header.stamp, now);
-  std::vector<Window> windows;
+  prepared.stamp = calculateScaledStamp(schedule.header.stamp, now);
   for (size_t i = 0; i < schedule.windows.size(); ++i)
   {
     const ur_extra_msgs::ComplianceWindow& window = schedule.windows[i];
@@ -134,26 +139,29 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
       throw std::invalid_argument(where.str() + ": profile_idx " + std::to_string(window.profile_idx) + " of " +
                                   std::to_string(profiles.size()));
     }
-    windows.push_back(Window{ calculateWindowTime(stamp, window.dt_stamp_to_start, where.str()),
-                              calculateWindowTime(stamp, window.dt_stamp_to_end, where.str()),
-                              profiles.at(window.profile_idx),
-                              schedule.profiles.at(window.profile_idx).dt_spring_fade });
-  }
-
-  cutWindows(stamp, now);
-  for (size_t i = 0; i < windows.size(); ++i)
-  {
-    windows_.push_back(windows[i]);
+    const Window prepared_window{ calculateWindowTime(prepared.stamp, window.dt_stamp_to_start, where.str()),
+                                  calculateWindowTime(prepared.stamp, window.dt_stamp_to_end, where.str()),
+                                  profiles.at(window.profile_idx),
+                                  schedule.profiles.at(window.profile_idx).dt_spring_fade };
+    prepared.windows.push_back(prepared_window);
     OpenSummary summary;
-    summary.start = windows[i].start;
-    summary.end = windows[i].end;
+    summary.start = prepared_window.start;
+    summary.end = prepared_window.end;
     summary.message.schedule_seq = schedule.header.seq;
-    summary.message.profile_idx = schedule.windows[i].profile_idx;
+    summary.message.profile_idx = window.profile_idx;
     // Holds for windows already past too, which no later update changes.
     summary.message.t_window_start = now.wall + (summary.start - now.scaled);
     summary.message.t_window_end = now.wall + (summary.end - now.scaled);
-    open_summaries_.push_back(summary);
+    prepared.summaries.push_back(summary);
   }
+  return prepared;
+}
+
+void ComplianceScheduler::applySchedule(PreparedSchedule prepared, const ScheduleTime& now)
+{
+  cutWindows(prepared.stamp, now);
+  windows_.insert(windows_.end(), prepared.windows.begin(), prepared.windows.end());
+  open_summaries_.insert(open_summaries_.end(), prepared.summaries.begin(), prepared.summaries.end());
 }
 
 void ComplianceScheduler::clearSchedule(const ScheduleTime& now)
