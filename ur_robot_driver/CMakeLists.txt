@@ -148,6 +148,10 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_compliance_scheduler
     test/test_compliance_scheduler.cpp)
   target_link_libraries(test_compliance_scheduler ${catkin_LIBRARIES} ur_robot_driver)
+
+  catkin_add_gtest(test_command_packet
+    test/test_command_packet.cpp)
+  target_link_libraries(test_command_packet ${catkin_LIBRARIES} ur_robot_driver)
 endif()
 
 
