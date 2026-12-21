@@ -305,6 +305,33 @@ TEST(ComplianceScheduler, errorsWhenScriptNeverReportsCompliant)
   EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::ERROR);
 }
 
+TEST(ComplianceScheduler, closesWindowNeverCompliantWhenTheNextStarts)
+{
+  ComplianceScheduler scheduler;
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.windows.push_back(makeWindow(1.5, 2.0));
+  scheduler.setSchedule(schedule, at(0.0));
+  const ComplianceScriptStatus inactive = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
+  const ComplianceScriptStatus active = makeStatus(ComplianceScriptState::TORQUE_ACTIVE);
+  scheduler.updateSummaries(at(1.0), inactive);
+  scheduler.updateSummaries(at(1.4), inactive);
+  EXPECT_TRUE(scheduler.popClosedSummaries().empty());
+  // The second window starts, and the script's status is now its own.
+  scheduler.updateSummaries(at(1.5), active);
+  std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
+  ASSERT_EQ(summaries.size(), 1u);
+  EXPECT_FALSE(summaries[0].was_compliant);
+  EXPECT_EQ(summaries[0].not_compliant_reason, ComplianceSummary::NOT_COMPLIANT_NOT_REPORTED);
+  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::ERROR);
+  scheduler.updateSummaries(at(1.9), active);
+  scheduler.updateSummaries(at(2.002), inactive);
+  summaries = scheduler.popClosedSummaries();
+  ASSERT_EQ(summaries.size(), 1u);
+  EXPECT_TRUE(summaries[0].was_compliant);
+  EXPECT_EQ(summaries[0].t_compliance_start, at(1.5).wall);
+  EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_WINDOW);
+}
+
 TEST(ComplianceScheduler, reportsMissingPlannedMotion)
 {
   ComplianceScheduler scheduler;
