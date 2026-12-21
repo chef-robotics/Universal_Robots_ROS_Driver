@@ -188,35 +188,17 @@ TEST(ComplianceScheduler, emptyScheduleClears)
   EXPECT_FALSE(isActive(scheduler, at(1.2)));
 }
 
-TEST(ComplianceScheduler, rejectsInvalidWindows)
+TEST(ComplianceScheduler, rejectsWhatItCannotApply)
 {
-  ComplianceSchedule empty_window = makeSchedule();
-  empty_window.windows[0] = makeWindow(1.0, 1.0);
-  expectRejected(empty_window);
-
-  ComplianceSchedule negative_begin = makeSchedule();
-  negative_begin.windows[0] = makeWindow(-0.1, 1.0);
-  expectRejected(negative_begin);
-
-  ComplianceSchedule overlapping = makeSchedule();
-  overlapping.windows.push_back(makeWindow(1.4, 2.0));
-  expectRejected(overlapping);
-
-  ComplianceSchedule out_of_order = makeSchedule();
-  out_of_order.windows.insert(out_of_order.windows.begin(), makeWindow(2.0, 2.5));
-  expectRejected(out_of_order);
-
-  ComplianceSchedule negative_fade = makeSchedule();
-  negative_fade.profiles[0].dt_spring_fade = ros::Duration(-0.1);
-  expectRejected(negative_fade);
-
   ComplianceSchedule missing_profile = makeSchedule();
   missing_profile.windows[0].profile_idx = 1;
   expectRejected(missing_profile);
-}
 
-TEST(ComplianceScheduler, rejectsOutOfRangeProfileValues)
-{
+  // Before time 0.
+  ComplianceSchedule time_out_of_range = makeSchedule();
+  time_out_of_range.windows[0] = makeWindow(-200.0, 1.0);
+  expectRejected(time_out_of_range);
+
   ComplianceSchedule not_finite = makeSchedule();
   not_finite.profiles[0].stiffness[0] = std::numeric_limits<double>::quiet_NaN();
   expectRejected(not_finite);
@@ -224,18 +206,33 @@ TEST(ComplianceScheduler, rejectsOutOfRangeProfileValues)
   ComplianceSchedule too_large = makeSchedule();
   too_large.profiles[0].damping[1] = 1e8;
   expectRejected(too_large);
+}
 
-  ComplianceSchedule negative_stiffness = makeSchedule();
-  negative_stiffness.profiles[0].stiffness[2] = -1.0;
-  expectRejected(negative_stiffness);
-
-  ComplianceSchedule negative_damping = makeSchedule();
-  negative_damping.profiles[0].damping[2] = -1.0;
-  expectRejected(negative_damping);
-
-  ComplianceSchedule negative_max_force = makeSchedule();
-  negative_max_force.profiles[0].max_force = -1.0;
-  expectRejected(negative_max_force);
+// The sender validates these; the driver applies them as given and keeps
+// running.
+TEST(ComplianceScheduler, acceptsWhatTheSenderValidates)
+{
+  std::vector<ComplianceSchedule> schedules(8, makeSchedule());
+  schedules[0].windows[0] = makeWindow(1.0, 1.0);
+  schedules[1].windows[0] = makeWindow(1.5, 1.0);
+  schedules[2].windows[0] = makeWindow(-0.1, 1.0);
+  schedules[3].windows.push_back(makeWindow(1.4, 2.0));
+  schedules[4].windows.insert(schedules[4].windows.begin(), makeWindow(2.0, 2.5));
+  schedules[5].profiles[0].dt_spring_fade = ros::Duration(-0.1);
+  schedules[6].profiles[0].stiffness[2] = -1.0;
+  schedules[6].profiles[0].damping[2] = -1.0;
+  schedules[7].profiles[0].max_force = -1.0;
+  for (size_t i = 0; i < schedules.size(); ++i)
+  {
+    ComplianceScheduler scheduler;
+    EXPECT_NO_THROW(scheduler.setSchedule(schedules[i], at(0.0))) << i;
+    for (double t = 0.0; t < 3.0; t += 0.1)
+    {
+      scheduler.calculateActiveParameters(at(t));
+      scheduler.updateSummaries(at(t), makeStatus(ComplianceScriptState::SERVOJ));
+    }
+    EXPECT_FALSE(scheduler.popClosedSummaries().empty()) << i;
+  }
 }
 
 TEST(ComplianceScheduler, summarizesWindowEnd)

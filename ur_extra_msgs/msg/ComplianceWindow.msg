@@ -2,8 +2,8 @@
 # Timing only; the profile says how compliant.
 # NOTE: A span, not a (profile, time_from_start) point like a trajectory's, so
 # the driver knows when compliance ends without looking ahead. The cost is
-# that windows can overlap by mistake; the driver rejects a schedule whose
-# windows do.
+# that windows can overlap by mistake; the sender must keep them in order and
+# apart, which the driver does not check.
 
 # Relative to the owning message's stamp, like `time_from_start`, and like it
 # in scaled time: when the robot runs below full speed or pauses, the window

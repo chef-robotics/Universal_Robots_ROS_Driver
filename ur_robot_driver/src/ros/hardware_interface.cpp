@@ -291,8 +291,8 @@ bool HardwareInterface::init(ros::NodeHandle& root_nh, ros::NodeHandle& robot_hw
 
   compliance_summary_pub_.reset(
       new realtime_tools::RealtimePublisher<ur_extra_msgs::ComplianceSummary>(robot_hw_nh, "compliance_summary", 1));
-  // Schedules arrive ahead of their windows, so each mode switch lands on the
-  // right control cycle regardless of topic latency.
+  // The sender publishes schedules ahead of their windows, so each mode switch
+  // lands on the right control cycle regardless of topic latency.
   compliance_schedule_sub_ =
       robot_hw_nh.subscribe("compliance_schedule", 1, &HardwareInterface::complianceScheduleCallback, this);
 
@@ -1154,11 +1154,9 @@ void HardwareInterface::complianceScheduleCallback(const ur_extra_msgs::Complian
   }
   catch (const std::invalid_argument& e)
   {
-    {
-      std::lock_guard<std::mutex> lock(compliance_mutex_);
-      compliance_scheduler_.clearSchedule(compliance_clock_.now());
-    }
-    ROS_ERROR_STREAM("Rejected compliance schedule (compliance off): " << e.what());
+    // The windows already held stay: the sender validates schedules, so this
+    // means a bug upstream, not a reason to drop a running window.
+    ROS_ERROR_STREAM("Ignored compliance schedule: " << e.what());
   }
 }
 

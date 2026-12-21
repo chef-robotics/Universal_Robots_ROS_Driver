@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 
 namespace ur_driver
 {
@@ -13,12 +14,14 @@ using ur_extra_msgs::ComplianceSummary;
 
 namespace
 {
-void requireValidProfileValue(double value, const char* name, size_t profile_idx)
+// The sender validates schedules; the driver only refuses values the packet
+// cannot carry.
+void requireRepresentableProfileValue(double value, const char* name, size_t profile_idx)
 {
-  if (!comm::isComplianceValueRepresentable(value) || value < 0.0)
+  if (!comm::isComplianceValueRepresentable(value))
   {
     std::ostringstream message;
-    message << "profile " << profile_idx << " " << name << " " << value << " is not finite, negative or too large";
+    message << "profile " << profile_idx << " " << name << " " << value << " is not finite or too large";
     throw std::invalid_argument(message.str());
   }
 }
@@ -28,24 +31,25 @@ comm::ComplianceParameters parametersFromProfile(const ur_extra_msgs::Compliance
   comm::ComplianceParameters parameters;
   for (size_t i = 0; i < parameters.stiffness.size(); ++i)
   {
-    requireValidProfileValue(profile.stiffness[i], "stiffness", profile_idx);
-    requireValidProfileValue(profile.damping[i], "damping", profile_idx);
+    requireRepresentableProfileValue(profile.stiffness[i], "stiffness", profile_idx);
+    requireRepresentableProfileValue(profile.damping[i], "damping", profile_idx);
     parameters.stiffness[i] = profile.stiffness[i];
     parameters.damping[i] = profile.damping[i];
   }
-  requireValidProfileValue(profile.max_force, "max_force", profile_idx);
+  requireRepresentableProfileValue(profile.max_force, "max_force", profile_idx);
   parameters.max_force = profile.max_force;
   return parameters;
 }
 
-void requireValidSpringFade(const ur_extra_msgs::ComplianceProfile& profile, size_t profile_idx)
+// `ros::Time` throws std::runtime_error outside [0, 2^32) s.
+ros::Time calculateWindowTime(const ros::Time& stamp, const ros::Duration& dt_stamp_to_time, const std::string& where)
 {
-  if (profile.dt_spring_fade < ros::Duration(0.0))
+  const double time = stamp.toSec() + dt_stamp_to_time.toSec();
+  if (time < 0.0 || time >= 4294967296.0)
   {
-    std::ostringstream message;
-    message << "profile " << profile_idx << " dt_spring_fade " << profile.dt_spring_fade << " is negative";
-    throw std::invalid_argument(message.str());
+    throw std::invalid_argument(where + ": time out of range");
   }
+  return stamp + dt_stamp_to_time;
 }
 
 const char* describeEndReason(uint8_t end_reason)
@@ -117,7 +121,6 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
   for (size_t i = 0; i < schedule.profiles.size(); ++i)
   {
     profiles.push_back(parametersFromProfile(schedule.profiles[i], i));
-    requireValidSpringFade(schedule.profiles[i], i);
   }
   const ros::Time stamp = calculateScaledStamp(schedule.header.stamp, now);
   std::vector<Window> windows;
@@ -126,20 +129,13 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
     const ur_extra_msgs::ComplianceWindow& window = schedule.windows[i];
     std::ostringstream where;
     where << "window " << i << " [" << window.dt_stamp_to_begin << ", " << window.dt_stamp_to_end << "] s";
-    if (window.dt_stamp_to_begin < ros::Duration(0.0) || window.dt_stamp_to_end <= window.dt_stamp_to_begin)
-    {
-      throw std::invalid_argument(where.str() + ": begin must be >= 0 and end > begin");
-    }
     if (window.profile_idx >= profiles.size())
     {
       throw std::invalid_argument(where.str() + ": profile_idx " + std::to_string(window.profile_idx) + " of " +
                                   std::to_string(profiles.size()));
     }
-    if (i > 0 && window.dt_stamp_to_begin < schedule.windows[i - 1].dt_stamp_to_end)
-    {
-      throw std::invalid_argument(where.str() + ": overlaps or precedes the previous window");
-    }
-    windows.push_back(Window{ stamp + window.dt_stamp_to_begin, stamp + window.dt_stamp_to_end,
+    windows.push_back(Window{ calculateWindowTime(stamp, window.dt_stamp_to_begin, where.str()),
+                              calculateWindowTime(stamp, window.dt_stamp_to_end, where.str()),
                               profiles.at(window.profile_idx),
                               schedule.profiles.at(window.profile_idx).dt_spring_fade });
   }

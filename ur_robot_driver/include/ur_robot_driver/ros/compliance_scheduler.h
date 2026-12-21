@@ -105,8 +105,12 @@ public:
    * there, later ones are dropped; then the new windows are added. A window
    * cut or dropped at or before `now` has its summary closed as cancelled.
    *
-   * \throws std::invalid_argument If `schedule` is invalid (window order,
-   * timing, profile index or values); nothing changes then.
+   * The sender validates schedules (window order and timing, value ranges);
+   * this only refuses what the driver cannot apply.
+   *
+   * \throws std::invalid_argument If a window's profile index is out of range,
+   * a window time is outside `ros::Time`'s range, or a profile value is not
+   * finite or beyond the packet's range; nothing changes then.
    */
   void setSchedule(const ur_extra_msgs::ComplianceSchedule& schedule, const ScheduleTime& now);
 
