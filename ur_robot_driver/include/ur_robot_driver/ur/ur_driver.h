@@ -128,7 +128,9 @@ public:
    * \param compliance Values of the active compliance profile for
    * MODE_TORQUE_WITH_TCP_COMPLIANCE, or null.
    *
-   * \returns True on successful write.
+   * \returns True on successful write. MODE_TORQUE_WITH_TCP_COMPLIANCE without
+   * both a profile and planned motion is refused: nothing is sent and an error
+   * is logged.
    */
   bool writeJointCommand(const vector6d_t& values, const comm::PlannedMotion* planned_motion,
                          const comm::ControlMode control_mode, const comm::ComplianceParameters* compliance = nullptr);

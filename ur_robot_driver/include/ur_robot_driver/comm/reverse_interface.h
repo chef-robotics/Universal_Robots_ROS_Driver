@@ -31,6 +31,7 @@
 #include "ur_robot_driver/comm/compliance_parameters.h"
 #include "ur_robot_driver/comm/planned_motion.h"
 #include "ur_robot_driver/comm/server.h"
+#include "ur_robot_driver/log.h"
 #include "ur_robot_driver/types.h"
 #include <algorithm>
 #include <cmath>
@@ -102,15 +103,36 @@ public:
    * MODE_TORQUE_WITH_TCP_COMPLIANCE; zeros are sent when null. Each value must satisfy
    * isComplianceValueRepresentable().
    *
-   * \returns True, if the write was performed successfully, false otherwise.
+   * \returns True, if the write was performed successfully, false otherwise,
+   * including when the command is refused by isCommandComplete() and nothing
+   * is sent.
    */
   bool write(const vector6d_t* positions, const PlannedMotion* planned_motion,
              const ControlMode control_mode = ControlMode::MODE_IDLE, const ComplianceParameters* compliance = nullptr)
   {
+    if (!isCommandComplete(control_mode, planned_motion, compliance))
+    {
+      // Sending nothing stops the robot program at the script's read timeout,
+      // where zeros would run torque control with no spring or damper.
+      LOG_ERROR("Refused MODE_TORQUE_WITH_TCP_COMPLIANCE without a compliance profile and planned motion");
+      return false;
+    }
     uint8_t buffer[k_command_packet_size];
     packCommand(buffer, positions, planned_motion, control_mode, compliance);
     size_t written;
     return server_.write(buffer, sizeof(buffer), written);
+  }
+
+  /*!
+   * \brief Whether a command carries what its mode needs:
+   * MODE_TORQUE_WITH_TCP_COMPLIANCE needs a compliance profile and planned
+   * motion (the script feeds forward the planned accelerations).
+   */
+  static bool isCommandComplete(const ControlMode control_mode, const PlannedMotion* planned_motion,
+                                const ComplianceParameters* compliance)
+  {
+    return control_mode != ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE ||
+           (compliance != nullptr && planned_motion != nullptr);
   }
 
   // Keepalive, 6 joint values, 6 planned joint velocities, 6 planned joint

@@ -748,6 +748,23 @@ TEST(ComplianceScheduler, peakForceCountsBeforeCompliance)
   EXPECT_EQ(summaries[0].max_measured_tcp_force, 120.0);
 }
 
+TEST(ReverseInterface, refusesTorqueWithTcpComplianceWithoutProfileOrPlannedMotion)
+{
+  using ur_driver::comm::ControlMode;
+  using ur_driver::comm::ReverseInterface;
+  const ur_driver::comm::PlannedMotion planned_motion{};
+  const ur_driver::comm::ComplianceParameters compliance{};
+  EXPECT_TRUE(ReverseInterface::isCommandComplete(ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE, &planned_motion,
+                                                  &compliance));
+  EXPECT_FALSE(
+      ReverseInterface::isCommandComplete(ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE, &planned_motion, nullptr));
+  EXPECT_FALSE(ReverseInterface::isCommandComplete(ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE, nullptr, &compliance));
+  // Other modes need neither.
+  EXPECT_TRUE(ReverseInterface::isCommandComplete(ControlMode::MODE_SERVOJ, nullptr, nullptr));
+  EXPECT_TRUE(ReverseInterface::isCommandComplete(ControlMode::MODE_SPEEDJ, nullptr, nullptr));
+  EXPECT_TRUE(ReverseInterface::isCommandComplete(ControlMode::MODE_IDLE, nullptr, nullptr));
+}
+
 TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
 {
   using ur_driver::comm::ReverseInterface;
