@@ -126,7 +126,7 @@ public:
    * positions (servo modes), or null.
    * \param control_mode Control mode this command is assigned to.
    * \param compliance Values of the active compliance profile for
-   * MODE_SERVOJ_COMPLIANT, or null.
+   * MODE_TORQUE_WITH_TCP_COMPLIANCE, or null.
    *
    * \returns True on successful write.
    */

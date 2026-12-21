@@ -10,14 +10,14 @@ uint8 profile_idx
 # When the window began and ended. All times here are wall times, so at reduced
 # speed the window is longer than scheduled. A time not reached before the
 # summary was published is the expected one.
-time t_window_begin
+time t_window_start
 # When a later schedule cut the window short, the time of the cut.
 time t_window_end
 
 # Whether the robot script reported compliant at least once.
 bool was_compliant
 # First and last compliant cycle (zero if never compliant).
-time t_compliance_begin
+time t_compliance_start
 time t_compliance_end
 
 # The arm was compliant (`was_compliant`), so there is no reason to give.
@@ -48,7 +48,7 @@ uint8 END_NOT_REPORTED=3
 uint8 end_reason
 
 # Peak magnitude of the TCP force the robot measured (RTDE
-# `actual_TCP_force`), from the window's begin until the summary. Not the
+# `actual_TCP_force`), from the window's start until the summary. Not the
 # spring-damper's commanded force, so it can exceed the profile's
 # `max_force`. [N]
 float64 max_measured_tcp_force

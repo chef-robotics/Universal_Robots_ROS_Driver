@@ -8,8 +8,8 @@
 # Relative to the owning message's stamp, like `time_from_start`, and like it
 # in scaled time: when the robot runs below full speed or pauses, the window
 # stretches with the motion it was planned for.
-# 0 <= begin < end.
-duration dt_stamp_to_begin
+# 0 <= start < end.
+duration dt_stamp_to_start
 duration dt_stamp_to_end
 # 0-based index into the owning message's compliance profiles.
 # Windows may share a profile.

@@ -37,10 +37,10 @@ ComplianceProfile makeProfile(double stiffness_z)
   return profile;
 }
 
-ComplianceWindow makeWindow(double begin, double end, uint8_t profile_idx = 0)
+ComplianceWindow makeWindow(double start, double end, uint8_t profile_idx = 0)
 {
   ComplianceWindow window;
-  window.dt_stamp_to_begin = ros::Duration(begin);
+  window.dt_stamp_to_start = ros::Duration(start);
   window.dt_stamp_to_end = ros::Duration(end);
   window.profile_idx = profile_idx;
   return window;
@@ -103,21 +103,21 @@ std::vector<Cycle> runCycles(ComplianceScheduler& scheduler, const ComplianceSch
                              const std::function<double(double)>& speed_scaling, double dt_receipt_to_stamp = 0.0)
 {
   const double period = 0.002;
-  const double begin = -dt_receipt_to_stamp;
+  const double start = -dt_receipt_to_stamp;
   ScaledClock clock;
-  clock.advance(at(begin).wall, ros::Duration(period), 1.0);
+  clock.advance(at(start).wall, ros::Duration(period), 1.0);
   scheduler.setSchedule(schedule, clock.now());
-  double trajectory_time = begin;
-  ComplianceScriptStatus status = makeStatus(ComplianceScriptState::SERVOJ);
+  double trajectory_time = start;
+  ComplianceScriptStatus status = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
   std::vector<Cycle> cycles;
-  for (int i = 1; begin + i * period <= duration; ++i)
+  for (int i = 1; start + i * period <= duration; ++i)
   {
-    const double wall = begin + i * period;
+    const double wall = start + i * period;
     scheduler.updateSummaries(clock.now(), status);
     clock.advance(at(wall).wall, ros::Duration(period), speed_scaling(wall));
     trajectory_time += speed_scaling(wall) * period;
     const auto parameters = scheduler.calculateActiveParameters(clock.now());
-    status = makeStatus(parameters ? ComplianceScriptState::COMPLIANT : ComplianceScriptState::SERVOJ);
+    status = makeStatus(parameters ? ComplianceScriptState::TORQUE_ACTIVE : ComplianceScriptState::TORQUE_INACTIVE);
     cycles.push_back({ wall, trajectory_time,
                        parameters ? parameters->spring_weight : std::numeric_limits<double>::quiet_NaN() });
   }
@@ -229,7 +229,7 @@ TEST(ComplianceScheduler, acceptsWhatTheSenderValidates)
     for (double t = 0.0; t < 3.0; t += 0.1)
     {
       scheduler.calculateActiveParameters(at(t));
-      scheduler.updateSummaries(at(t), makeStatus(ComplianceScriptState::SERVOJ));
+      scheduler.updateSummaries(at(t), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
     }
     EXPECT_FALSE(scheduler.popClosedSummaries().empty()) << i;
   }
@@ -239,10 +239,10 @@ TEST(ComplianceScheduler, summarizesWindowEnd)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::SERVOJ);
+  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
   scheduler.updateSummaries(at(0.5), servoj);
   scheduler.updateSummaries(at(1.0), servoj);
-  ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::COMPLIANT, 0.030);
+  ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::TORQUE_ACTIVE, 0.030);
   compliant.measured_tcp_force = 80.0;
   scheduler.updateSummaries(at(1.002), compliant);
   compliant.tcp_position_error[2] = 0.010;
@@ -250,19 +250,19 @@ TEST(ComplianceScheduler, summarizesWindowEnd)
   // The script leaves compliance a few cycles after the window end.
   scheduler.updateSummaries(at(1.55), compliant);
   EXPECT_TRUE(scheduler.popClosedSummaries().empty());
-  scheduler.updateSummaries(at(1.6), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.6), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
 
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   const ComplianceSummary& summary = summaries[0];
   EXPECT_EQ(summary.header.stamp, at(1.6).wall);
   EXPECT_EQ(summary.schedule_seq, 7u);
-  EXPECT_EQ(summary.t_window_begin, at(1.0).wall);
+  EXPECT_EQ(summary.t_window_start, at(1.0).wall);
   EXPECT_EQ(summary.t_window_end, at(1.5).wall);
   EXPECT_EQ(summary.profile_idx, 0);
   EXPECT_TRUE(summary.was_compliant);
   EXPECT_EQ(summary.not_compliant_reason, ComplianceSummary::NOT_COMPLIANT_NOT_APPLICABLE);
-  EXPECT_EQ(summary.t_compliance_begin, at(1.002).wall);
+  EXPECT_EQ(summary.t_compliance_start, at(1.002).wall);
   EXPECT_EQ(summary.t_compliance_end, at(1.55).wall);
   EXPECT_EQ(summary.end_reason, ComplianceSummary::END_WINDOW);
   EXPECT_EQ(summary.max_measured_tcp_force, 80.0);
@@ -278,8 +278,8 @@ TEST(ComplianceScheduler, warnsWhenComplianceEndsEarly)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.1), makeStatus(ComplianceScriptState::COMPLIANT));
-  scheduler.updateSummaries(at(1.3), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.1), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
+  scheduler.updateSummaries(at(1.3), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_EARLY);
@@ -294,7 +294,7 @@ TEST(ComplianceScheduler, warnsWhenScriptNeverReportsCompliant)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::SERVOJ);
+  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
   scheduler.updateSummaries(at(1.2), servoj);
   EXPECT_TRUE(scheduler.popClosedSummaries().empty());
   scheduler.updateSummaries(at(1.5), servoj);
@@ -311,10 +311,10 @@ TEST(ComplianceScheduler, reportsMissingPlannedMotion)
   ComplianceSchedule schedule = makeSchedule();
   schedule.windows.push_back(makeWindow(1.5, 2.0));
   scheduler.setSchedule(schedule, at(0.0));
-  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::SERVOJ);
+  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
   scheduler.updateSummaries(at(1.2), servoj);
   scheduler.recordNoPlannedMotion(at(1.2));
-  // The next window begins, and is not affected by the first one's reason.
+  // The next window starts, and is not affected by the first one's reason.
   scheduler.updateSummaries(at(1.5), servoj);
   scheduler.updateSummaries(at(2.0), servoj);
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
@@ -331,7 +331,7 @@ TEST(ComplianceScheduler, reportsMissingPlannedMotionInLastWindow)
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
   scheduler.recordNoPlannedMotion(at(1.2));
-  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_EQ(summaries[0].not_compliant_reason, ComplianceSummary::NOT_COMPLIANT_NO_PLANNED_MOTION);
@@ -342,8 +342,8 @@ TEST(ComplianceScheduler, dropsMissingPlannedMotionOnceCompliant)
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
   scheduler.recordNoPlannedMotion(at(1.1));
-  scheduler.updateSummaries(at(1.2), makeStatus(ComplianceScriptState::COMPLIANT));
-  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.2), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
+  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_TRUE(summaries[0].was_compliant);
@@ -354,7 +354,7 @@ TEST(ComplianceScheduler, closesWhenScriptStaysCompliant)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::COMPLIANT);
+  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::TORQUE_ACTIVE);
   scheduler.updateSummaries(at(1.1), compliant);
   scheduler.updateSummaries(at(1.99), compliant);
   EXPECT_TRUE(scheduler.popClosedSummaries().empty());
@@ -386,7 +386,7 @@ TEST(ComplianceScheduler, cancelsBegunWindowBeforeScriptReports)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.002), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.002), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   scheduler.clearSchedule(at(1.004));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
@@ -400,7 +400,7 @@ TEST(ComplianceScheduler, warnsOnCancelMidWindow)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.1), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.1), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
   scheduler.clearSchedule(at(1.2));
   EXPECT_FALSE(isActive(scheduler, at(1.2)));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
@@ -415,13 +415,13 @@ TEST(ComplianceScheduler, keepsEndedWindowOpenAcrossReplacement)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::COMPLIANT);
+  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::TORQUE_ACTIVE);
   scheduler.updateSummaries(at(1.1), compliant);
   scheduler.updateSummaries(at(1.52), compliant);
   // A new schedule arrives before the script has left compliance.
   scheduler.clearSchedule(at(1.53));
   EXPECT_TRUE(scheduler.popClosedSummaries().empty());
-  scheduler.updateSummaries(at(1.6), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.6), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_WINDOW);
@@ -433,7 +433,7 @@ TEST(ComplianceScheduler, replacementKeepsOldWindowUntilNewStamp)
   // trajectory controller's goal replacement.
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
   ComplianceSchedule replacement;
   replacement.header.stamp = at(1.2).wall;
   replacement.profiles.push_back(makeProfile(3000.0));
@@ -444,18 +444,18 @@ TEST(ComplianceScheduler, replacementKeepsOldWindowUntilNewStamp)
   EXPECT_EQ(scheduler.calculateActiveParameters(at(1.2))->stiffness[2], 3000.0);
   EXPECT_FALSE(isActive(scheduler, at(1.5)));
 
-  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::COMPLIANT);
+  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::TORQUE_ACTIVE);
   scheduler.updateSummaries(at(1.15), compliant);
   scheduler.updateSummaries(at(1.2), compliant);
   const std::vector<ComplianceSummary> old_window = scheduler.popClosedSummaries();
   ASSERT_EQ(old_window.size(), 1u);
   EXPECT_EQ(old_window[0].t_window_end, at(1.2).wall);
   EXPECT_EQ(old_window[0].end_reason, ComplianceSummary::END_WINDOW);
-  scheduler.updateSummaries(at(1.52), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.52), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> new_window = scheduler.popClosedSummaries();
   ASSERT_EQ(new_window.size(), 1u);
-  EXPECT_EQ(new_window[0].t_window_begin, at(1.2).wall);
-  EXPECT_EQ(new_window[0].t_compliance_begin, at(1.2).wall);
+  EXPECT_EQ(new_window[0].t_window_start, at(1.2).wall);
+  EXPECT_EQ(new_window[0].t_compliance_start, at(1.2).wall);
   EXPECT_EQ(new_window[0].end_reason, ComplianceSummary::END_WINDOW);
 }
 
@@ -463,14 +463,14 @@ TEST(ComplianceScheduler, emptyScheduleClearsFromItsStamp)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
   ComplianceSchedule clear_later;
   clear_later.header.stamp = at(1.3).wall;
   scheduler.setSchedule(clear_later, at(1.1));
   EXPECT_TRUE(isActive(scheduler, at(1.29)));
   EXPECT_FALSE(isActive(scheduler, at(1.3)));
   EXPECT_TRUE(scheduler.popClosedSummaries().empty());
-  scheduler.updateSummaries(at(1.32), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(1.32), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_EQ(summaries[0].t_window_end, at(1.3).wall);
@@ -481,7 +481,7 @@ TEST(ComplianceScheduler, emptyScheduleStampedZeroClearsOnReceipt)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
   scheduler.setSchedule(ComplianceSchedule(), at(1.2));
   EXPECT_FALSE(isActive(scheduler, at(1.2)));
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
@@ -507,7 +507,7 @@ TEST(ComplianceScheduler, pastStampCancelsRunningWindowAndStartsNewOne)
   // A schedule stamped before `time` takes over at once.
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.05), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
   ComplianceSchedule late;
   late.header.stamp = at(0.9).wall;
   late.profiles.push_back(makeProfile(3000.0));
@@ -530,18 +530,18 @@ TEST(ComplianceScheduler, backToBackWindowsSwitchProfileWithoutGap)
   EXPECT_EQ(scheduler.calculateActiveParameters(at(1.499))->stiffness[2], 12000.0);
   EXPECT_EQ(scheduler.calculateActiveParameters(at(1.5))->stiffness[2], 3000.0);
 
-  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::COMPLIANT);
+  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::TORQUE_ACTIVE);
   scheduler.updateSummaries(at(1.4), compliant);
   scheduler.updateSummaries(at(1.5), compliant);
   const std::vector<ComplianceSummary> first = scheduler.popClosedSummaries();
   ASSERT_EQ(first.size(), 1u);
   EXPECT_EQ(first[0].t_window_end, at(1.5).wall);
   EXPECT_EQ(first[0].end_reason, ComplianceSummary::END_WINDOW);
-  scheduler.updateSummaries(at(2.1), makeStatus(ComplianceScriptState::SERVOJ));
+  scheduler.updateSummaries(at(2.1), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
   const std::vector<ComplianceSummary> second = scheduler.popClosedSummaries();
   ASSERT_EQ(second.size(), 1u);
   EXPECT_EQ(second[0].profile_idx, 1);
-  EXPECT_EQ(second[0].t_compliance_begin, at(1.5).wall);
+  EXPECT_EQ(second[0].t_compliance_start, at(1.5).wall);
   EXPECT_EQ(second[0].end_reason, ComplianceSummary::END_WINDOW);
 }
 
@@ -579,7 +579,7 @@ TEST(ComplianceScheduler, springFadesOnlyBeforeComplianceEnds)
 TEST(ComplianceScheduler, dropsEndedWindows)
 {
   ComplianceScheduler scheduler;
-  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::SERVOJ);
+  const ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
   const int schedule_count = 1000;
   for (int i = 0; i < schedule_count; ++i)
   {
@@ -604,7 +604,7 @@ TEST(ComplianceScheduler, dropsOnlyTheEndedWindowOfASchedule)
   ComplianceSchedule schedule = makeSchedule();
   schedule.windows.push_back(makeWindow(1.5, 2.0));
   scheduler.setSchedule(schedule, at(0.0));
-  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::COMPLIANT));
+  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
   EXPECT_FALSE(isActive(scheduler, at(1.2)));
   EXPECT_TRUE(isActive(scheduler, at(1.5)));
   EXPECT_TRUE(isActive(scheduler, at(1.9)));
@@ -639,9 +639,9 @@ TEST(ComplianceScheduler, staysOnTheMotionAtHalfSpeed)
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_WINDOW);
   // Reported in wall time.
-  EXPECT_NEAR(summaries[0].t_window_begin.toSec(), at(2.0).wall.toSec(), 0.005);
+  EXPECT_NEAR(summaries[0].t_window_start.toSec(), at(2.0).wall.toSec(), 0.005);
   EXPECT_NEAR(summaries[0].t_window_end.toSec(), at(3.0).wall.toSec(), 0.005);
-  EXPECT_NEAR(summaries[0].t_compliance_begin.toSec(), at(2.0).wall.toSec(), 0.005);
+  EXPECT_NEAR(summaries[0].t_compliance_start.toSec(), at(2.0).wall.toSec(), 0.005);
   EXPECT_NEAR(summaries[0].t_compliance_end.toSec(), at(3.0).wall.toSec(), 0.005);
 }
 
@@ -653,7 +653,7 @@ TEST(ComplianceScheduler, waitsThroughAPauseBeforeTheWindow)
   const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
   ASSERT_EQ(summaries.size(), 1u);
   EXPECT_TRUE(summaries[0].was_compliant);
-  EXPECT_NEAR(summaries[0].t_window_begin.toSec(), at(6.0).wall.toSec(), 0.005);
+  EXPECT_NEAR(summaries[0].t_window_start.toSec(), at(6.0).wall.toSec(), 0.005);
 }
 
 TEST(ComplianceScheduler, resumesTheWindowAfterAPauseInIt)
@@ -665,7 +665,7 @@ TEST(ComplianceScheduler, resumesTheWindowAfterAPauseInIt)
   ASSERT_EQ(summaries.size(), 1u);
   // Not END_NOT_REPORTED, though compliant for longer than scheduled.
   EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_WINDOW);
-  EXPECT_NEAR(summaries[0].t_window_begin.toSec(), at(1.0).wall.toSec(), 0.005);
+  EXPECT_NEAR(summaries[0].t_window_start.toSec(), at(1.0).wall.toSec(), 0.005);
   EXPECT_NEAR(summaries[0].t_window_end.toSec(), at(6.5).wall.toSec(), 0.005);
 }
 
@@ -694,7 +694,7 @@ TEST(ComplianceScheduler, waitsForTheEndReportInWallTime)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::COMPLIANT);
+  const ComplianceScriptStatus compliant = makeStatus(ComplianceScriptState::TORQUE_ACTIVE);
   scheduler.updateSummaries(at(1.5), compliant);
   // Paused right after the window, with the script's state stuck.
   scheduler.updateSummaries(ScheduleTime{ at(1.99).wall, at(1.5).scaled }, compliant);
@@ -719,7 +719,7 @@ TEST(ComplianceScheduler, peakForceCountsBeforeCompliance)
 {
   ComplianceScheduler scheduler;
   scheduler.setSchedule(makeSchedule(), at(0.0));
-  ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::SERVOJ);
+  ComplianceScriptStatus servoj = makeStatus(ComplianceScriptState::TORQUE_INACTIVE);
   servoj.measured_tcp_force = 300.0;
   // Before the window: not counted.
   scheduler.updateSummaries(at(0.9), servoj);
@@ -748,7 +748,7 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
   planned_motion.accelerations = { { 40.0, -12.5, 0.0, 0.0, 0.0, -0.75 } };
   std::vector<uint8_t> buffer(packet_size);
   ReverseInterface::packCommand(buffer.data(), &positions, &planned_motion,
-                                ur_driver::comm::ControlMode::MODE_SERVOJ_COMPLIANT, &compliance);
+                                ur_driver::comm::ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE, &compliance);
   EXPECT_EQ(extractPacketInt(buffer.data(), 0), 1);
   EXPECT_EQ(extractPacketInt(buffer.data(), 2), -200000);
   EXPECT_EQ(extractPacketInt(buffer.data(), 7), 1500000);
@@ -791,7 +791,7 @@ TEST(ReverseInterface, saturatesPlannedMotionOutsideInt32)
   planned_motion.accelerations = { { -500.0, 1e12, 0.0, 0.0, 0.0, 0.0 } };
   std::vector<uint8_t> buffer(ReverseInterface::k_command_packet_size);
   ReverseInterface::packCommand(buffer.data(), &positions, &planned_motion,
-                                ur_driver::comm::ControlMode::MODE_SERVOJ_COMPLIANT, nullptr);
+                                ur_driver::comm::ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE, nullptr);
   EXPECT_EQ(extractPacketInt(buffer.data(), 7), max);
   EXPECT_EQ(extractPacketInt(buffer.data(), 8), min);
   EXPECT_EQ(extractPacketInt(buffer.data(), 9), max);

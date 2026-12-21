@@ -128,13 +128,13 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
   {
     const ur_extra_msgs::ComplianceWindow& window = schedule.windows[i];
     std::ostringstream where;
-    where << "window " << i << " [" << window.dt_stamp_to_begin << ", " << window.dt_stamp_to_end << "] s";
+    where << "window " << i << " [" << window.dt_stamp_to_start << ", " << window.dt_stamp_to_end << "] s";
     if (window.profile_idx >= profiles.size())
     {
       throw std::invalid_argument(where.str() + ": profile_idx " + std::to_string(window.profile_idx) + " of " +
                                   std::to_string(profiles.size()));
     }
-    windows.push_back(Window{ calculateWindowTime(stamp, window.dt_stamp_to_begin, where.str()),
+    windows.push_back(Window{ calculateWindowTime(stamp, window.dt_stamp_to_start, where.str()),
                               calculateWindowTime(stamp, window.dt_stamp_to_end, where.str()),
                               profiles.at(window.profile_idx),
                               schedule.profiles.at(window.profile_idx).dt_spring_fade });
@@ -145,12 +145,12 @@ void ComplianceScheduler::setSchedule(const ComplianceSchedule& schedule, const 
   {
     windows_.push_back(windows[i]);
     OpenSummary summary;
-    summary.begin = windows[i].begin;
+    summary.start = windows[i].start;
     summary.end = windows[i].end;
     summary.message.schedule_seq = schedule.header.seq;
     summary.message.profile_idx = schedule.windows[i].profile_idx;
     // Holds for windows already past too, which no later update changes.
-    summary.message.t_window_begin = now.wall + (summary.begin - now.scaled);
+    summary.message.t_window_start = now.wall + (summary.start - now.scaled);
     summary.message.t_window_end = now.wall + (summary.end - now.scaled);
     open_summaries_.push_back(summary);
   }
@@ -169,12 +169,12 @@ ComplianceScheduler::calculateActiveParameters(const ScheduleTime& now) const
 {
   for (size_t i = 0; i < windows_.size(); ++i)
   {
-    if (!(windows_[i].begin <= now.scaled && now.scaled < windows_[i].end))
+    if (!(windows_[i].start <= now.scaled && now.scaled < windows_[i].end))
     {
       continue;
     }
     size_t last_idx = i;
-    while (last_idx + 1 < windows_.size() && windows_[last_idx + 1].begin == windows_[last_idx].end)
+    while (last_idx + 1 < windows_.size() && windows_[last_idx + 1].start == windows_[last_idx].end)
     {
       ++last_idx;
     }
@@ -193,7 +193,7 @@ void ComplianceScheduler::recordNoPlannedMotion(const ScheduleTime& now)
 {
   for (OpenSummary& summary : open_summaries_)
   {
-    if (summary.begin <= now.scaled && now.scaled < summary.end && !summary.message.was_compliant)
+    if (summary.start <= now.scaled && now.scaled < summary.end && !summary.message.was_compliant)
     {
       summary.message.not_compliant_reason = ComplianceSummary::NOT_COMPLIANT_NO_PLANNED_MOTION;
     }
@@ -212,8 +212,8 @@ void ComplianceScheduler::updateSummaries(const ScheduleTime& now, const Complia
     updateWindowWallTimes(summary, now);
   }
 
-  // Once the next window begins, the script's status belongs to it.
-  while (open_summaries_.size() >= 2 && now.scaled >= open_summaries_[1].begin)
+  // Once the next window starts, the script's status belongs to it.
+  while (open_summaries_.size() >= 2 && now.scaled >= open_summaries_[1].start)
   {
     ComplianceSummary& superseded = open_summaries_.front().message;
     if (superseded.was_compliant)
@@ -226,7 +226,7 @@ void ComplianceScheduler::updateSummaries(const ScheduleTime& now, const Complia
     }
     closeFrontSummary(now);
   }
-  if (open_summaries_.empty() || now.scaled < open_summaries_.front().begin)
+  if (open_summaries_.empty() || now.scaled < open_summaries_.front().start)
   {
     return;
   }
@@ -234,13 +234,13 @@ void ComplianceScheduler::updateSummaries(const ScheduleTime& now, const Complia
   ComplianceSummary& summary = open_summaries_.front().message;
   summary.max_measured_tcp_force = std::max(summary.max_measured_tcp_force, status.measured_tcp_force);
 
-  if (status.state == static_cast<int32_t>(ComplianceScriptState::COMPLIANT))
+  if (status.state == static_cast<int32_t>(ComplianceScriptState::TORQUE_ACTIVE))
   {
     if (!summary.was_compliant)
     {
       summary.was_compliant = true;
       summary.not_compliant_reason = ComplianceSummary::NOT_COMPLIANT_NOT_APPLICABLE;
-      summary.t_compliance_begin = now.wall;
+      summary.t_compliance_start = now.wall;
     }
     summary.t_compliance_end = now.wall;
     summary.max_tcp_position_error_x =
@@ -279,9 +279,9 @@ std::vector<ComplianceSummary> ComplianceScheduler::popClosedSummaries()
 
 void ComplianceScheduler::updateWindowWallTimes(OpenSummary& summary, const ScheduleTime& now)
 {
-  if (now.scaled < summary.begin)
+  if (now.scaled < summary.start)
   {
-    summary.message.t_window_begin = now.wall + (summary.begin - now.scaled);
+    summary.message.t_window_start = now.wall + (summary.start - now.scaled);
   }
   if (now.scaled < summary.end)
   {
@@ -294,7 +294,7 @@ void ComplianceScheduler::cutWindows(const ros::Time& cutoff, const ScheduleTime
   std::vector<Window> kept_windows;
   for (Window window : windows_)
   {
-    if (window.begin >= cutoff)
+    if (window.start >= cutoff)
     {
       continue;
     }
@@ -312,7 +312,7 @@ void ComplianceScheduler::cutWindows(const ros::Time& cutoff, const ScheduleTime
     {
       kept_summaries.push_back(summary);
     }
-    else if (summary.begin < cutoff && cutoff > now.scaled)
+    else if (summary.start < cutoff && cutoff > now.scaled)
     {
       summary.end = cutoff;
       updateWindowWallTimes(summary, now);
@@ -365,14 +365,14 @@ ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& sum
 std::string describeComplianceSummary(const ComplianceSummary& summary)
 {
   std::ostringstream description;
-  description << std::fixed << std::setprecision(3) << "Compliance window [" << summary.t_window_begin.toSec() << ", "
+  description << std::fixed << std::setprecision(3) << "Compliance window [" << summary.t_window_start.toSec() << ", "
               << summary.t_window_end.toSec() << "] s (profile " << static_cast<int>(summary.profile_idx) << ") ";
   if (!summary.was_compliant)
   {
     description << "never ran: " << describeNotCompliantReason(summary.not_compliant_reason);
     return description.str();
   }
-  description << "compliant [" << summary.t_compliance_begin.toSec() << ", " << summary.t_compliance_end.toSec()
+  description << "compliant [" << summary.t_compliance_start.toSec() << ", " << summary.t_compliance_end.toSec()
               << "] s, ended: " << describeEndReason(summary.end_reason);
   return description.str();
 }

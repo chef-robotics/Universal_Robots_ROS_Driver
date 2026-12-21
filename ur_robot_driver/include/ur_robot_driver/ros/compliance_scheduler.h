@@ -21,8 +21,11 @@ namespace ur_driver
  */
 enum class ComplianceScriptState : int32_t
 {
-  SERVOJ = 0,
-  COMPLIANT = 1,
+  // Anything else: servoj, speedj, a cycle with no setpoint, the servo thread
+  // not running, or the stock script, which never writes the register.
+  TORQUE_INACTIVE = 0,
+  // The script ran `direct_torque` this cycle.
+  TORQUE_ACTIVE = 1,
 };
 
 /*!
@@ -152,7 +155,7 @@ private:
   // Times are on the scaled clock.
   struct Window
   {
-    ros::Time begin;
+    ros::Time start;
     ros::Time end;
     comm::ComplianceParameters parameters;
     ros::Duration dt_spring_fade;
@@ -162,7 +165,7 @@ private:
   struct OpenSummary
   {
     // The window, on the scaled clock.
-    ros::Time begin;
+    ros::Time start;
     ros::Time end;
     ur_extra_msgs::ComplianceSummary message;
   };
@@ -179,7 +182,7 @@ private:
   // Ordered and non-overlapping; those not ended as of the last
   // `updateSummaries`.
   std::vector<Window> windows_;
-  // Ordered by window begin; the front one receives the script's status.
+  // Ordered by window start; the front one receives the script's status.
   std::deque<OpenSummary> open_summaries_;
   std::vector<ur_extra_msgs::ComplianceSummary> closed_summaries_;
 };

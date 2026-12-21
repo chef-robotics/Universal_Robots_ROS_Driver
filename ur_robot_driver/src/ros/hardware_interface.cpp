@@ -640,7 +640,7 @@ void HardwareInterface::write(const ros::Time& time, const ros::Duration& period
         compliance = boost::none;
       }
       const comm::ControlMode mode =
-          compliance ? comm::ControlMode::MODE_SERVOJ_COMPLIANT : comm::ControlMode::MODE_SERVOJ;
+          compliance ? comm::ControlMode::MODE_TORQUE_WITH_TCP_COMPLIANCE : comm::ControlMode::MODE_SERVOJ;
       const comm::PlannedMotion* planned_motion = has_planned_motion ? &planned_motion_ : nullptr;
       ur_driver_->writeJointCommand(joint_position_command_, planned_motion, mode,
                                     compliance ? &*compliance : nullptr);

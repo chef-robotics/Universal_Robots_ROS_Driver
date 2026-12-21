@@ -13,7 +13,7 @@ namespace comm
 {
 /*!
  * \brief Values of the active compliance profile, sent to the robot script
- * next to `MODE_SERVOJ_COMPLIANT` (see ur_extra_msgs/ComplianceProfile).
+ * next to `MODE_TORQUE_WITH_TCP_COMPLIANCE` (see ur_extra_msgs/ComplianceProfile).
  */
 struct ComplianceParameters
 {

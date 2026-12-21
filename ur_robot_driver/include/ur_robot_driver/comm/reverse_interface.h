@@ -53,7 +53,9 @@ enum class ControlMode : int32_t
   MODE_IDLE = 0,            ///< Set when no controller is currently active controlling the robot.
   MODE_SERVOJ = 1,          ///< Set when servoj control is active.
   MODE_SPEEDJ = 2,          ///< Set when speedj control is active.
-  MODE_SERVOJ_COMPLIANT = 3 ///< Set when servoj control is active with compliance (robot script on PolyScope >= 5.23).
+  MODE_TORQUE_WITH_TCP_COMPLIANCE = 3  ///< Set when torque control (`direct_torque`) runs a TCP spring-damper around the
+                                       ///< streamed joint positions (robot script on PolyScope >= 5.23). Same input as
+                                       ///< MODE_SERVOJ; switching between the two does not restart the servo thread.
 };
 
 /*!
@@ -97,7 +99,7 @@ public:
    * \param control_mode Control mode assigned to this command. See documentation of ::ControlMode
    * for details on possible values.
    * \param compliance Values of the active compliance profile, sent with
-   * MODE_SERVOJ_COMPLIANT; zeros are sent when null. Each value must satisfy
+   * MODE_TORQUE_WITH_TCP_COMPLIANCE; zeros are sent when null. Each value must satisfy
    * isComplianceValueRepresentable().
    *
    * \returns True, if the write was performed successfully, false otherwise.
