@@ -610,6 +610,23 @@ TEST(ComplianceScheduler, dropsOnlyTheEndedWindowOfASchedule)
   EXPECT_TRUE(isActive(scheduler, at(1.9)));
 }
 
+TEST(ComplianceScheduler, describesTimesRelativeToTheWindowStart)
+{
+  ComplianceSummary summary;
+  summary.t_window_start = ros::Time(1765432100.123);
+  summary.t_window_end = ros::Time(1765432100.623);
+  summary.was_compliant = true;
+  summary.t_compliance_start = ros::Time(1765432100.125);
+  summary.t_compliance_end = ros::Time(1765432100.580);
+  summary.end_reason = ComplianceSummary::END_WINDOW;
+  const std::string description = ur_driver::describeComplianceSummary(summary);
+  EXPECT_EQ(description.rfind("Compliance window at 1765432100.123 s, 0.500 s long (profile 0): "
+                              "compliant from +0.002 s to +0.457 s, ended: ",
+                              0),
+            0u)
+      << description;
+}
+
 TEST(ScaledClock, advancesAtTheSpeedScaling)
 {
   ScaledClock clock;

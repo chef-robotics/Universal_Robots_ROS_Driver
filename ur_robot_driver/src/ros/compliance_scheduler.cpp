@@ -365,15 +365,18 @@ ComplianceSummarySeverity classifyComplianceSummary(const ComplianceSummary& sum
 std::string describeComplianceSummary(const ComplianceSummary& summary)
 {
   std::ostringstream description;
-  description << std::fixed << std::setprecision(3) << "Compliance window [" << summary.t_window_start.toSec() << ", "
-              << summary.t_window_end.toSec() << "] s (profile " << static_cast<int>(summary.profile_idx) << ") ";
+  // One absolute time, to match against other logs; the rest relative to it.
+  description << std::fixed << std::setprecision(3) << "Compliance window at " << summary.t_window_start.toSec()
+              << " s, " << (summary.t_window_end - summary.t_window_start).toSec() << " s long (profile "
+              << static_cast<int>(summary.profile_idx) << "): ";
   if (!summary.was_compliant)
   {
     description << "never ran: " << describeNotCompliantReason(summary.not_compliant_reason);
     return description.str();
   }
-  description << "compliant [" << summary.t_compliance_start.toSec() << ", " << summary.t_compliance_end.toSec()
-              << "] s, ended: " << describeEndReason(summary.end_reason);
+  description << std::showpos << "compliant from " << (summary.t_compliance_start - summary.t_window_start).toSec()
+              << " s to " << (summary.t_compliance_end - summary.t_window_start).toSec() << std::noshowpos
+              << " s, ended: " << describeEndReason(summary.end_reason);
   return description.str();
 }
 
