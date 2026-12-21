@@ -59,17 +59,8 @@ catkin_package(
     Boost
 )
 
-# check c++11 / c++0x
-include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag("-std=c++11" COMPILER_SUPPORTS_CXX11)
-check_cxx_compiler_flag("-std=c++0x" COMPILER_SUPPORTS_CXX0X)
-if(COMPILER_SUPPORTS_CXX11)
-  add_compile_options(-std=c++11)
-elseif(COMPILER_SUPPORTS_CXX0X)
-  add_compile_options(-std=c++0x)
-else()
-  message(FATAL_ERROR "The compiler ${CMAKE_CXX_COMPILER} has no C++11 support. Please use a different C++ compiler. Suggested solution: update the pkg build-essential ")
-endif()
+# C++14, as ROS Noetic and the googletest the tests build against need.
+add_compile_options(-std=c++14)
 
 add_compile_options(-Wall)
 add_compile_options(-Wextra)
@@ -110,6 +101,7 @@ add_library(ur_robot_driver
     src/ur/dashboard_client.cpp
     src/ur/tool_communication.cpp
     src/rtde/rtde_writer.cpp
+    src/ros/compliance_scheduler.cpp
 )
 target_link_libraries(ur_robot_driver ${catkin_LIBRARIES})
 add_dependencies(ur_robot_driver ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
@@ -152,6 +144,14 @@ if(CATKIN_ENABLE_TESTING)
     test/test_rtde_client.cpp
     WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/test)
   target_link_libraries(test_rtde_client ${catkin_LIBRARIES} ur_robot_driver)
+
+  catkin_add_gtest(test_compliance_scheduler
+    test/test_compliance_scheduler.cpp)
+  target_link_libraries(test_compliance_scheduler ${catkin_LIBRARIES} ur_robot_driver)
+
+  catkin_add_gtest(test_command_packet
+    test/test_command_packet.cpp)
+  target_link_libraries(test_command_packet ${catkin_LIBRARIES} ur_robot_driver)
 endif()
 
 
