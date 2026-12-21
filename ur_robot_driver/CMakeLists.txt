@@ -59,17 +59,8 @@ catkin_package(
     Boost
 )
 
-# check c++11 / c++0x
-include(CheckCXXCompilerFlag)
-check_cxx_compiler_flag("-std=c++11" COMPILER_SUPPORTS_CXX11)
-check_cxx_compiler_flag("-std=c++0x" COMPILER_SUPPORTS_CXX0X)
-if(COMPILER_SUPPORTS_CXX11)
-  add_compile_options(-std=c++11)
-elseif(COMPILER_SUPPORTS_CXX0X)
-  add_compile_options(-std=c++0x)
-else()
-  message(FATAL_ERROR "The compiler ${CMAKE_CXX_COMPILER} has no C++11 support. Please use a different C++ compiler. Suggested solution: update the pkg build-essential ")
-endif()
+# C++14, as ROS Noetic and the googletest the tests build against need.
+add_compile_options(-std=c++14)
 
 add_compile_options(-Wall)
 add_compile_options(-Wextra)
@@ -157,8 +148,6 @@ if(CATKIN_ENABLE_TESTING)
   catkin_add_gtest(test_compliance_scheduler
     test/test_compliance_scheduler.cpp)
   target_link_libraries(test_compliance_scheduler ${catkin_LIBRARIES} ur_robot_driver)
-  # Current googletest needs C++14; appended after the package-wide -std=c++11.
-  target_compile_options(test_compliance_scheduler PRIVATE -std=c++14)
 endif()
 
 
