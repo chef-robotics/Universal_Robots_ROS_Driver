@@ -61,9 +61,18 @@ public:
     return true;
   }
 
+  void starting(const ros::Time& time)
+  {
+    Base::starting(time);
+    previous_scaling_factor_ = this->joints_[0].getScalingFactor();
+  }
+
   void update(const ros::Time& time, const ros::Duration& period)
   {
     this->scaling_factor_ = this->joints_[0].getScalingFactor();
+    const double scaling_factor_rate =
+        period.isZero() ? 0.0 : (this->scaling_factor_ - previous_scaling_factor_) / period.toSec();
+    previous_scaling_factor_ = this->scaling_factor_;
     // Get currently followed trajectory
     typename Base::TrajectoryPtr curr_traj_ptr;
     this->curr_trajectory_box_.get(curr_traj_ptr);
@@ -108,11 +117,12 @@ public:
       ;
       if (has_planned_motions_)
       {
-        // The trajectory advances at the scaling factor s times wall time, and so does the position command:
-        // dq/dt = s v and, with s steady over a cycle, d2q/dt2 = s^2 a.
+        // The trajectory advances at the scaling factor s times wall time, and so does the position command.
         const double scaling_factor = this->scaling_factor_;
-        planned_motions_[i].setMotion(scaling_factor * this->desired_state_.velocity[i],
-                                      scaling_factor * scaling_factor * this->desired_state_.acceleration[i]);
+        planned_motions_[i].setMotion(
+            scaling_factor * this->desired_state_.velocity[i],
+            calculatePlannedAcceleration(scaling_factor, scaling_factor_rate, this->desired_state_.velocity[i],
+                                         this->desired_state_.acceleration[i]));
       }
 
       this->state_joint_error_.position[0] =
@@ -229,6 +239,9 @@ protected:
   double scaling_factor_;
 
 private:
+  // The last cycle's scaling factor, for its rate of change.
+  double previous_scaling_factor_ = 1.0;
+
   /*!
    * \brief Find a planned motion handle for every joint, or none.
    */

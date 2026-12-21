@@ -32,8 +32,12 @@
 #include "ur_robot_driver/comm/planned_motion.h"
 #include "ur_robot_driver/comm/server.h"
 #include "ur_robot_driver/types.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <endian.h>
+#include <limits>
 
 namespace ur_driver
 {
@@ -145,13 +149,11 @@ public:
     {
       for (const double velocity : planned_motion->velocities)
       {
-        int32_t val = htobe32(static_cast<int32_t>(velocity * MULT_JOINTSTATE));
-        b_pos += append(b_pos, val);
+        b_pos += appendPlannedMotionValue(b_pos, velocity);
       }
       for (const double acceleration : planned_motion->accelerations)
       {
-        int32_t val = htobe32(static_cast<int32_t>(acceleration * MULT_JOINTSTATE));
-        b_pos += append(b_pos, val);
+        b_pos += appendPlannedMotionValue(b_pos, acceleration);
       }
     }
     else
@@ -202,6 +204,17 @@ public:
 private:
   URServer server_;
   static const int32_t MULT_JOINTSTATE = 1000000;
+
+  // Saturates to the int32 range and sends NaN as 0: nothing upstream bounds
+  // planned motion, and an out-of-range cast is undefined behaviour.
+  static size_t appendPlannedMotionValue(uint8_t* buffer, double value)
+  {
+    const double scaled = std::isnan(value) ? 0.0 : value * MULT_JOINTSTATE;
+    const double saturated = std::min(std::max(scaled, double(std::numeric_limits<int32_t>::min())),
+                                      double(std::numeric_limits<int32_t>::max()));
+    int32_t val = htobe32(static_cast<int32_t>(saturated));
+    return append(buffer, val);
+  }
 
   static size_t appendComplianceValue(uint8_t* buffer, double value, int32_t multiplier = k_compliance_multiplier)
   {

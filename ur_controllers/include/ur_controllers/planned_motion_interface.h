@@ -10,6 +10,22 @@
 namespace ur_controllers
 {
 /*!
+ * \brief Wall-time acceleration [rad/s^2] of a trajectory played at a speed
+ * scaling s that may be changing: for q(tau(t)) with dtau/dt = s,
+ * d2q/dt2 = s^2 a + (ds/dt) v.
+ *
+ * \param scaling_factor s.
+ * \param scaling_factor_rate ds/dt [1/s].
+ * \param velocity v, the trajectory's velocity in trajectory time [rad/s].
+ * \param acceleration a, the trajectory's acceleration in trajectory time [rad/s^2].
+ */
+inline double calculatePlannedAcceleration(double scaling_factor, double scaling_factor_rate, double velocity,
+                                           double acceleration)
+{
+  return scaling_factor * scaling_factor * acceleration + scaling_factor_rate * velocity;
+}
+
+/*!
  * \brief Handle to one joint's planned motion: the velocity [rad/s] and
  * acceleration [rad/s^2] of the position command a trajectory controller
  * writes this cycle, in wall time.

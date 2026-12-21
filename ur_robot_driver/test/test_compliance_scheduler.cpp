@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <ur_controllers/planned_motion_interface.h>
 #include <ur_robot_driver/comm/reverse_interface.h>
 #include <ur_robot_driver/ros/compliance_scheduler.h>
 
@@ -779,6 +780,44 @@ TEST(ReverseInterface, packsPlannedMotionBeforeModeAndComplianceAfter)
   {
     EXPECT_EQ(extractPacketInt(buffer.data(), i), 0) << i;
   }
+}
+
+TEST(ReverseInterface, saturatesPlannedMotionOutsideInt32)
+{
+  using ur_driver::comm::ReverseInterface;
+  const double infinity = std::numeric_limits<double>::infinity();
+  const int32_t max = std::numeric_limits<int32_t>::max();
+  const int32_t min = std::numeric_limits<int32_t>::min();
+  const ur_driver::vector6d_t positions = { { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 } };
+  ur_driver::comm::PlannedMotion planned_motion;
+  planned_motion.velocities = { { 5000.0, -5000.0, infinity, -infinity, std::nan(""), 2147.0 } };
+  planned_motion.accelerations = { { -500.0, 1e12, 0.0, 0.0, 0.0, 0.0 } };
+  std::vector<uint8_t> buffer(ReverseInterface::k_command_packet_size);
+  ReverseInterface::packCommand(buffer.data(), &positions, &planned_motion,
+                                ur_driver::comm::ControlMode::MODE_SERVOJ_COMPLIANT, nullptr);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 7), max);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 8), min);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 9), max);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 10), min);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 11), 0);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 12), 2147000000);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 13), -500000000);
+  EXPECT_EQ(extractPacketInt(buffer.data(), 14), max);
+}
+
+TEST(PlannedAcceleration, isScaledTrajectoryAccelerationAtSteadyScaling)
+{
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedAcceleration(1.0, 0.0, 2.0, 3.0), 3.0);
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedAcceleration(0.5, 0.0, 2.0, 3.0), 0.75);
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedAcceleration(0.0, 0.0, 2.0, 3.0), 0.0);
+}
+
+TEST(PlannedAcceleration, addsScalingRateTimesVelocity)
+{
+  // Cruising at 1 rad/s with no planned acceleration while s ramps from 1 to
+  // 0 over 0.5 s: the command decelerates at 2 rad/s^2.
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedAcceleration(0.6, -2.0, 1.0, 0.0), -2.0);
+  EXPECT_DOUBLE_EQ(ur_controllers::calculatePlannedAcceleration(0.5, 1.0, -2.0, 4.0), -1.0);
 }
 
 TEST(ComplianceParameters, representableRange)
