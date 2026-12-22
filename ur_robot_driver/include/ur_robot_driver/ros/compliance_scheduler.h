@@ -27,6 +27,9 @@ enum class ComplianceScriptState : int32_t
   TORQUE_INACTIVE = 0,
   // The script ran `direct_torque` this cycle.
   TORQUE_ACTIVE = 1,
+  // Torque control ended early because the arm tracked the plan within the
+  // profile's early-exit limits; reported until compliance ends.
+  TORQUE_EXITED_ON_PLAN = 2,
 };
 
 /*!
@@ -84,6 +87,18 @@ private:
 };
 
 /*!
+ * \brief A profile's early exit (see ur_extra_msgs/ComplianceProfile); all 0
+ * when it has none.
+ */
+struct ComplianceEarlyExit
+{
+  // In scaled time, as the windows.
+  ros::Duration dt_early_exit;
+  double max_joint_speed_error = 0.0;     // [rad/s]
+  double max_joint_position_error = 0.0;  // [rad]
+};
+
+/*!
  * \brief Holds the compliance schedule: says at each control cycle whether a
  * window is active and with which profile values, and builds one
  * ComplianceSummary per window from the robot script's status.
@@ -131,7 +146,9 @@ public:
    * weight of its fade, or none outside every window.
    *
    * Compliance ends at the end of the last window that follows without a
-   * gap; the spring fades over that window's `dt_spring_fade` before it.
+   * gap; the spring fades over that window's `dt_spring_fade` before it,
+   * and the early-exit limits are that window's over its `dt_early_exit`
+   * before it, else 0.
    */
   boost::optional<comm::ComplianceParameters> calculateActiveParameters(const ScheduleTime& now) const;
 
@@ -162,6 +179,7 @@ private:
     ros::Time end;
     comm::ComplianceParameters parameters;
     ros::Duration dt_spring_fade;
+    ComplianceEarlyExit early_exit;
   };
 
   // The summary of a window that has not been closed yet.
@@ -227,8 +245,9 @@ bool isComplianceSupported(const VersionInformation& version);
  */
 enum class ComplianceSummarySeverity
 {
-  NONE,     ///< Normal outcome: compliance ended with the window, or the window was cancelled before it was compliant.
-  WARNING,  ///< Compliance ended early, or never ran for want of planned motion.
+  NONE,     ///< Normal outcome: compliance ended with the window or on the plan, or the window was cancelled
+            ///< before it was compliant.
+  WARNING,  ///< Compliance ended early other than on the plan, or never ran for want of planned motion.
   ERROR,    ///< Something is wrong: a planned compliant contact ran stiff (the script never reported torque
             ///< control), or the script still reported it well after the window ended.
 };

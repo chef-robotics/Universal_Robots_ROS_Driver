@@ -814,6 +814,101 @@ TEST(ComplianceScheduler, acceptsStampFarInThePast)
   EXPECT_FALSE(isActive(scheduler, at(0.0)));
 }
 
+TEST(ComplianceScheduler, sendsEarlyExitLimitsOverLastExitDuration)
+{
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.profiles[0].dt_early_exit = ros::Duration(0.2);
+  schedule.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  schedule.profiles[0].early_exit_max_joint_position_error = 0.1;
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(schedule, at(0.0));
+  const boost::optional<ur_driver::comm::ComplianceParameters> before = scheduler.calculateActiveParameters(at(1.25));
+  EXPECT_EQ(before->early_exit_max_joint_speed_error, 0.0);
+  EXPECT_EQ(before->early_exit_max_joint_position_error, 0.0);
+  const boost::optional<ur_driver::comm::ComplianceParameters> during = scheduler.calculateActiveParameters(at(1.35));
+  EXPECT_EQ(during->early_exit_max_joint_speed_error, 0.5);
+  EXPECT_EQ(during->early_exit_max_joint_position_error, 0.1);
+  // Unlike the spring, nothing fades.
+  EXPECT_EQ(during->spring_weight, 1.0);
+}
+
+TEST(ComplianceScheduler, sendsNoEarlyExitLimitsWithoutEarlyExit)
+{
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(makeSchedule(), at(0.0));
+  const boost::optional<ur_driver::comm::ComplianceParameters> parameters =
+      scheduler.calculateActiveParameters(at(1.499));
+  EXPECT_EQ(parameters->early_exit_max_joint_speed_error, 0.0);
+  EXPECT_EQ(parameters->early_exit_max_joint_position_error, 0.0);
+}
+
+TEST(ComplianceScheduler, earlyExitIsOfTheLastBackToBackWindow)
+{
+  ComplianceSchedule schedule = makeSchedule();
+  schedule.profiles[0].dt_early_exit = ros::Duration(0.1);
+  schedule.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  schedule.profiles[0].early_exit_max_joint_position_error = 0.1;
+  schedule.profiles.push_back(makeProfile(3000.0));
+  schedule.windows.push_back(makeWindow(1.5, 1.6, 1));
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(schedule, at(0.0));
+  // The last window has no early exit, so neither does the seam.
+  EXPECT_EQ(scheduler.calculateActiveParameters(at(1.45))->early_exit_max_joint_speed_error, 0.0);
+  EXPECT_EQ(scheduler.calculateActiveParameters(at(1.55))->early_exit_max_joint_speed_error, 0.0);
+}
+
+TEST(ComplianceScheduler, rejectsEarlyExitLimitsItCannotSend)
+{
+  ComplianceSchedule not_finite = makeSchedule();
+  not_finite.profiles[0].dt_early_exit = ros::Duration(0.2);
+  not_finite.profiles[0].early_exit_max_joint_speed_error = std::numeric_limits<double>::quiet_NaN();
+  not_finite.profiles[0].early_exit_max_joint_position_error = 0.1;
+  expectRejected(not_finite);
+
+  // Beyond +-21 thousand at the early-exit resolution.
+  ComplianceSchedule too_large = makeSchedule();
+  too_large.profiles[0].dt_early_exit = ros::Duration(0.2);
+  too_large.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  too_large.profiles[0].early_exit_max_joint_position_error = 1e5;
+  expectRejected(too_large);
+}
+
+// The sender validates these; the driver applies them as given.
+TEST(ComplianceScheduler, acceptsPartialEarlyExit)
+{
+  ComplianceSchedule no_duration = makeSchedule();
+  no_duration.profiles[0].early_exit_max_joint_speed_error = 0.5;
+  no_duration.profiles[0].early_exit_max_joint_position_error = 0.1;
+  ComplianceScheduler scheduler;
+  EXPECT_NO_THROW(scheduler.setSchedule(no_duration, at(0.0)));
+  // No duration: the limits are never sent.
+  EXPECT_EQ(scheduler.calculateActiveParameters(at(1.499))->early_exit_max_joint_speed_error, 0.0);
+
+  ComplianceSchedule negative_limit = makeSchedule();
+  negative_limit.profiles[0].dt_early_exit = ros::Duration(0.2);
+  negative_limit.profiles[0].early_exit_max_joint_speed_error = -0.5;
+  EXPECT_NO_THROW(scheduler.setSchedule(negative_limit, at(0.0)));
+}
+
+TEST(ComplianceScheduler, summarizesEarlyExitOnPlan)
+{
+  ComplianceScheduler scheduler;
+  scheduler.setSchedule(makeSchedule(), at(0.0));
+  scheduler.updateSummaries(at(1.1), makeStatus(ComplianceScriptState::TORQUE_ACTIVE));
+  scheduler.updateSummaries(at(1.3), makeStatus(ComplianceScriptState::TORQUE_EXITED_ON_PLAN));
+  const std::vector<ComplianceSummary> summaries = scheduler.popClosedSummaries();
+  ASSERT_EQ(summaries.size(), 1u);
+  EXPECT_EQ(summaries[0].end_reason, ComplianceSummary::END_ON_PLAN);
+  EXPECT_EQ(summaries[0].t_compliance_end, at(1.1).wall);
+  EXPECT_EQ(ur_driver::classifyComplianceSummary(summaries[0]), ComplianceSummarySeverity::NONE);
+  EXPECT_NE(ur_driver::describeComplianceSummary(summaries[0]).find("early-exit limits"), std::string::npos);
+  // The window still runs to its end, and later reports change nothing.
+  EXPECT_TRUE(isActive(scheduler, at(1.4)));
+  scheduler.updateSummaries(at(1.4), makeStatus(ComplianceScriptState::TORQUE_EXITED_ON_PLAN));
+  scheduler.updateSummaries(at(1.5), makeStatus(ComplianceScriptState::TORQUE_INACTIVE));
+  EXPECT_TRUE(scheduler.popClosedSummaries().empty());
+}
+
 TEST(ComplianceScheduler, peakForceCountsBeforeCompliance)
 {
   ComplianceScheduler scheduler;
